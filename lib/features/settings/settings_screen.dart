@@ -1,9 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../app/theme/arcana_tokens.dart';
 import '../../app/theme/responsive.dart';
 import '../../app/vault_controller.dart';
 import '../../core/platform/auto_lock_manager.dart';
+import '../../core/storage/vault_portability.dart';
 import '../../shared/widgets/arcana_buttons.dart';
 import '../../shared/widgets/arcana_cards.dart';
 import '../../shared/widgets/arcana_header.dart';
@@ -426,6 +432,362 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _showExportArcanaDialog(BuildContext context) async {
+    final c = context.arcana;
+    final passCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    var busy = false;
+    String? err;
+
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(
+              'Export encrypted .arcana backup',
+              style: ArcanaTextStyles.sectionTitle(c.textPrimary),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Protected with Argon2id + XChaCha20-Poly1305. Store this passphrase safely; Arcana cannot recover it.',
+                    style: ArcanaTextStyles.bodySmall(c.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  ArcanaTextField(
+                    controller: passCtrl,
+                    label: 'Backup passphrase',
+                    obscureText: true,
+                    showVisibilityToggle: true,
+                  ),
+                  const SizedBox(height: 10),
+                  ArcanaTextField(
+                    controller: confirmCtrl,
+                    label: 'Confirm passphrase',
+                    obscureText: true,
+                    showVisibilityToggle: true,
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: ArcanaTextStyles.caption(c.danger)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final p1 = passCtrl.text;
+                        final p2 = confirmCtrl.text;
+                        if (p1.length < 8) {
+                          setDialogState(() {
+                            err = 'Use at least 8 characters.';
+                          });
+                          return;
+                        }
+                        if (p1 != p2) {
+                          setDialogState(() {
+                            err = 'Passphrases do not match.';
+                          });
+                          return;
+                        }
+                        setDialogState(() {
+                          busy = true;
+                          err = null;
+                        });
+                        try {
+                          final archive =
+                              await controller.exportEncryptedBackup(p1);
+                          final dir = await getApplicationDocumentsDirectory();
+                          final stamp = DateTime.now()
+                              .toUtc()
+                              .toIso8601String()
+                              .replaceAll(':', '-');
+                          final outFile = File(
+                            p.join(dir.path, 'arcana-backup-$stamp.arcana'),
+                          );
+                          await outFile.writeAsString(archive, flush: true);
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop();
+                          if (!context.mounted) return;
+                          await showDialog<void>(
+                            context: context,
+                            builder: (doneCtx) => AlertDialog(
+                              title: Text(
+                                'Encrypted backup saved',
+                                style: ArcanaTextStyles.sectionTitle(
+                                  c.textPrimary,
+                                ),
+                              ),
+                              content: Text(
+                                'Saved locally to:\n${outFile.path}',
+                                style: ArcanaTextStyles.bodySmall(
+                                  c.textSecondary,
+                                ),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () async {
+                                    await Clipboard.setData(
+                                      ClipboardData(text: archive),
+                                    );
+                                    if (!doneCtx.mounted) return;
+                                    Navigator.of(doneCtx).pop();
+                                  },
+                                  child: const Text('Copy JSON'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.of(doneCtx).pop(),
+                                  child: const Text('Done'),
+                                ),
+                              ],
+                            ),
+                          );
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDialogState(() {
+                            busy = false;
+                            err = e.toString();
+                          });
+                        }
+                      },
+                child: Text(busy ? 'Encrypting…' : 'Export'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      passCtrl.dispose();
+      confirmCtrl.dispose();
+    }
+  }
+
+  Future<void> _showImportArcanaDialog(BuildContext context) async {
+    final c = context.arcana;
+    final pathOrJsonCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    var busy = false;
+    String? err;
+
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(
+              'Restore .arcana backup',
+              style: ArcanaTextStyles.sectionTitle(c.textPrimary),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Paste the .arcana file path on disk or the encrypted JSON text below.',
+                    style: ArcanaTextStyles.bodySmall(c.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  ArcanaTextField(
+                    controller: pathOrJsonCtrl,
+                    label: '.arcana path or JSON',
+                    multiline: true,
+                  ),
+                  const SizedBox(height: 10),
+                  ArcanaTextField(
+                    controller: passCtrl,
+                    label: 'Backup passphrase',
+                    obscureText: true,
+                    showVisibilityToggle: true,
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: ArcanaTextStyles.caption(c.danger)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final rawInput = pathOrJsonCtrl.text.trim();
+                        if (rawInput.isEmpty || passCtrl.text.isEmpty) {
+                          setDialogState(() {
+                            err = 'Backup data and passphrase are required.';
+                          });
+                          return;
+                        }
+                        setDialogState(() {
+                          busy = true;
+                          err = null;
+                        });
+                        try {
+                          var archiveText = rawInput;
+                          if (!rawInput.startsWith('{')) {
+                            final f = File(rawInput);
+                            if (await f.exists()) {
+                              archiveText = await f.readAsString();
+                            }
+                          }
+                          final res = await controller.importEncryptedBackup(
+                            archiveJsonText: archiveText,
+                            passphrase: passCtrl.text,
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Imported ${res.importedItems} item(s) and ${res.importedFolders} folder(s).',
+                              ),
+                            ),
+                          );
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setDialogState(() {
+                            busy = false;
+                            err = e.toString();
+                          });
+                        }
+                      },
+                child: Text(busy ? 'Decrypting…' : 'Restore'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      pathOrJsonCtrl.dispose();
+      passCtrl.dispose();
+    }
+  }
+
+  Future<void> _showThirdPartyImportDialog(BuildContext context) async {
+    final c = context.arcana;
+    var format = VaultImportFormat.chrome;
+    final dataCtrl = TextEditingController();
+    String? err;
+
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(
+              'Import passwords locally',
+              style: ArcanaTextStyles.sectionTitle(c.textPrimary),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<VaultImportFormat>(
+                    initialValue: format,
+                    decoration: const InputDecoration(labelText: 'Source format'),
+                    items: VaultImportFormat.values
+                        .map(
+                          (f) => DropdownMenuItem<VaultImportFormat>(
+                            value: f,
+                            child: Text(f.label),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setDialogState(() => format = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  ArcanaTextField(
+                    controller: dataCtrl,
+                    label: 'CSV / JSON path or content',
+                    multiline: true,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Security reminder: Arcana parses exports strictly in memory and encrypts directly into SQLCipher. Permanently delete your plaintext CSV/JSON file afterward.',
+                    style: ArcanaTextStyles.caption(c.warning),
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: ArcanaTextStyles.caption(c.danger)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final rawInput = dataCtrl.text.trim();
+                  if (rawInput.isEmpty) {
+                    setDialogState(() {
+                      err = 'Provide file path or exported text.';
+                    });
+                    return;
+                  }
+                  try {
+                    var content = rawInput;
+                    if (!rawInput.contains('\n') &&
+                        !rawInput.startsWith('{') &&
+                        !rawInput.contains(',')) {
+                      final f = File(rawInput);
+                      if (await f.exists()) {
+                        content = await f.readAsString();
+                      }
+                    }
+                    final res = controller.importThirdPartyBackup(
+                      format: format,
+                      rawContent: content,
+                    );
+                    if (!ctx.mounted) return;
+                    Navigator.of(ctx).pop();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Imported ${res.importedItems} item(s). Delete your unencrypted ${format.label} export file now.',
+                        ),
+                      ),
+                    );
+                  } catch (e) {
+                    if (!ctx.mounted) return;
+                    setDialogState(() => err = e.toString());
+                  }
+                },
+                child: const Text('Import'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      dataCtrl.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.arcana;
@@ -617,6 +979,32 @@ class SettingsScreen extends StatelessWidget {
                               onTap: () => _showDevicesSheet(context),
                             ),
                           ],
+                          const SizedBox(height: 24),
+                          const ArcanaSectionEyebrow('BACKUP & PORTABILITY'),
+                          const SizedBox(height: 12),
+                          VaultItemRow(
+                            icon: Icons.archive_outlined,
+                            title: 'Export encrypted .arcana backup',
+                            subtitle:
+                                'Argon2id + XChaCha20-Poly1305 passphrase-locked archive',
+                            onTap: () => _showExportArcanaDialog(context),
+                          ),
+                          const SizedBox(height: 10),
+                          VaultItemRow(
+                            icon: Icons.unarchive_outlined,
+                            title: 'Restore from .arcana backup',
+                            subtitle:
+                                'Decrypt and merge items & folders locally',
+                            onTap: () => _showImportArcanaDialog(context),
+                          ),
+                          const SizedBox(height: 10),
+                          VaultItemRow(
+                            icon: Icons.file_upload_outlined,
+                            title: 'Import from password manager',
+                            subtitle:
+                                'Chrome CSV, Bitwarden CSV/JSON, 1Password CSV',
+                            onTap: () => _showThirdPartyImportDialog(context),
+                          ),
                           const SizedBox(height: 24),
                           const ArcanaSectionEyebrow('UPCOMING'),
                           const SizedBox(height: 12),

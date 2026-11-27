@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../app/theme/arcana_tokens.dart';
 import '../../app/theme/responsive.dart';
 import '../../app/vault_controller.dart';
+import '../../core/crypto/ocr_parsers.dart';
 import '../../core/crypto/password_gen.dart';
+import '../../core/crypto/totp.dart';
+import '../../core/platform/ocr_service.dart';
 import '../../core/storage/vault_models.dart';
 import '../../shared/widgets/arcana_buttons.dart';
 import '../../shared/widgets/arcana_cards.dart';
@@ -12,6 +16,7 @@ import '../../shared/widgets/arcana_header.dart';
 import '../../shared/widgets/arcana_inputs.dart';
 import '../generator/generator_screen.dart';
 import 'folder_screens.dart';
+import 'scan_screens.dart';
 
 /// Unified create/edit screen for Login (`28`), Card (`29`), Identity (`32`),
 /// and Secure Note (`35`), including `43 · Required item name` validation and
@@ -463,6 +468,42 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
         label: 'Two-factor secret (TOTP) · Optional',
         hintText: 'otpauth://totp/... or Base32 secret',
       ),
+      const SizedBox(height: 8),
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _totpCtrl,
+        builder: (context, value, _) {
+          final text = value.text.trim();
+          const totp = TotpGenerator();
+          final parsed = totp.tryParse(text);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _scanTotpQrOrPaste,
+                      icon: const Icon(Icons.qr_code_scanner_outlined, size: 18),
+                      label: const Text('Scan QR / Paste otpauth://'),
+                    ),
+                  ),
+                ],
+              ),
+              if (text.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  parsed != null
+                      ? 'Valid TOTP · Live code: ${TotpGenerator.formatGrouped(totp.generateCode(parsed))} (${totp.remainingSeconds(parsed)}s)'
+                      : 'Invalid Base32 secret or otpauth://totp URI',
+                  style: ArcanaTextStyles.caption(
+                    parsed != null ? c.success : c.danger,
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
       const SizedBox(height: 14),
       ArcanaTextField(
         controller: _notesCtrl,
@@ -473,6 +514,146 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
     ];
   }
 
+  Future<void> _scanTotpQrOrPaste() async {
+    final c = context.arcana;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(ArcanaRadii.sheet),
+        ),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Add two-factor authentication',
+                style: ArcanaTextStyles.sectionTitle(c.textPrimary),
+              ),
+              const SizedBox(height: 16),
+              if (OnDeviceOcrService().supportsLiveCamera) ...[
+                VaultItemRow(
+                  icon: Icons.camera_alt_outlined,
+                  title: 'Scan authenticator QR / URI',
+                  subtitle: 'Capture setup key or otpauth:// on-device',
+                  onTap: () => Navigator.of(ctx).pop('camera'),
+                ),
+                const SizedBox(height: 10),
+              ],
+              VaultItemRow(
+                icon: Icons.image_outlined,
+                title: 'Scan QR / URI from image',
+                subtitle: 'Choose a screenshot or saved QR image locally',
+                onTap: () => Navigator.of(ctx).pop('gallery'),
+              ),
+              const SizedBox(height: 10),
+              VaultItemRow(
+                icon: Icons.content_paste_outlined,
+                title: 'Paste from clipboard',
+                subtitle: 'Reads otpauth:// URI or Base32 secret',
+                onTap: () => Navigator.of(ctx).pop('paste'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+
+    if (choice == 'paste') {
+      final clip = await Clipboard.getData(Clipboard.kTextPlain);
+      final raw = clip?.text?.trim() ?? '';
+      if (!mounted) return;
+      if (raw.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Clipboard is empty.')),
+        );
+        return;
+      }
+      _totpCtrl.text = raw;
+      return;
+    }
+
+    final qr = await OnDeviceOcrService().scanQrOrOtpUri(
+      useCamera: choice == 'camera',
+    );
+    if (!mounted) return;
+    if (qr == null || qr.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No QR code or otpauth URI detected in the image.'),
+        ),
+      );
+      return;
+    }
+    _totpCtrl.text = qr.trim();
+  }
+
+  Future<void> _openCardScanner() async {
+    final result = await Navigator.of(context).push<CardOcrResult>(
+      MaterialPageRoute<CardOcrResult>(
+        builder: (_) => const CardScanFlowScreen(),
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      final number = result.cardNumber ?? '';
+      final month = result.expiryMonth ?? '';
+      final year = result.expiryYear ?? '';
+      final holder = result.cardholderName ?? '';
+      final brand = result.brand ?? '';
+      if (number.isNotEmpty) _cardNumberCtrl.text = number;
+      if (month.isNotEmpty) _expiryMonthCtrl.text = month;
+      if (year.isNotEmpty) _expiryYearCtrl.text = year;
+      if (holder.isNotEmpty) _cardholderCtrl.text = holder;
+      if (brand.isNotEmpty) _brandCtrl.text = brand;
+      if (_nameCtrl.text.trim().isEmpty && number.isNotEmpty) {
+        final tail =
+            number.length >= 4 ? number.substring(number.length - 4) : number;
+        final labelBrand = brand.isNotEmpty ? brand : 'Card';
+        _nameCtrl.text = '$labelBrand •••• $tail';
+      }
+    });
+  }
+
+  Future<void> _openIdentityScanner() async {
+    final result = await Navigator.of(context).push<IdentityOcrResult>(
+      MaterialPageRoute<IdentityOcrResult>(
+        builder: (_) => const IdentityScanFlowScreen(),
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      final first = result.firstName ?? '';
+      final middle = result.middleName ?? '';
+      final last = result.lastName ?? '';
+      final docNum = result.documentNumber ?? '';
+      final dob = result.dateOfBirth ?? '';
+      final nat = result.nationality ?? '';
+      final country = result.country ?? '';
+
+      if (first.isNotEmpty) _firstNameCtrl.text = first;
+      if (middle.isNotEmpty) _middleNameCtrl.text = middle;
+      if (last.isNotEmpty) _lastNameCtrl.text = last;
+      _docTypeCtrl.text = result.documentType;
+      if (docNum.isNotEmpty) _docNumCtrl.text = docNum;
+      if (dob.isNotEmpty) _dobCtrl.text = dob;
+      if (nat.isNotEmpty) _nationalityCtrl.text = nat;
+      if (country.isNotEmpty) _countryCtrl.text = country;
+      if (_nameCtrl.text.trim().isEmpty) {
+        final full = [first, last].where((s) => s.isNotEmpty).join(' ');
+        _nameCtrl.text = full.isNotEmpty
+            ? '$full · ${result.documentType}'
+            : result.documentType;
+      }
+    });
+  }
+
   List<Widget> _buildCardFields(ArcanaColors c) {
     return [
       const ArcanaSectionEyebrow('CARD DETAILS'),
@@ -480,14 +661,8 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
       VaultItemRow(
         icon: Icons.document_scanner_outlined,
         title: 'Scan a card',
-        subtitle: 'On-device camera OCR arrives in Phase 5',
-        onTap: () {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Card camera scanning activates in Phase 5.'),
-            ),
-          );
-        },
+        subtitle: 'On-device camera OCR · zero cloud upload',
+        onTap: _openCardScanner,
       ),
       const SizedBox(height: 14),
       ArcanaTextField(
@@ -558,6 +733,15 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
 
   List<Widget> _buildIdentityFields(ArcanaColors c) {
     return [
+      const ArcanaSectionEyebrow('IDENTITY SCAN'),
+      const SizedBox(height: 12),
+      VaultItemRow(
+        icon: Icons.badge_outlined,
+        title: 'Scan Passport or National ID',
+        subtitle: 'On-device MRZ & document OCR · never uploaded',
+        onTap: _openIdentityScanner,
+      ),
+      const SizedBox(height: 20),
       const ArcanaSectionEyebrow('PERSONAL INFORMATION'),
       const SizedBox(height: 12),
       ArcanaTextField(

@@ -2,6 +2,7 @@ import Cocoa
 import FlutterMacOS
 import LocalAuthentication
 import Security
+import Vision
 
 /// Native macOS `com.arcana/security` plugin providing Touch ID + Keychain
 /// VaultKey wrapping, concealed/transient pasteboard auto-clear, and
@@ -127,6 +128,34 @@ final class ArcanaSecurityPlugin: NSObject, FlutterPlugin {
       let protected = (args?["protected"] as? Bool) ?? true
       applyWindowProtection(protected)
       result(nil)
+
+    case "recognizeTextFromImage":
+      guard let args = call.arguments as? [String: Any],
+            let imagePath = args["imagePath"] as? String else {
+        result(
+          FlutterError(
+            code: "INVALID_ARGS",
+            message: "Expected imagePath string.",
+            details: nil
+          )
+        )
+        return
+      }
+      recognizeTextOnDevice(imagePath: imagePath, result: result)
+
+    case "detectQrFromImage":
+      guard let args = call.arguments as? [String: Any],
+            let imagePath = args["imagePath"] as? String else {
+        result(
+          FlutterError(
+            code: "INVALID_ARGS",
+            message: "Expected imagePath string.",
+            details: nil
+          )
+        )
+        return
+      }
+      detectQrOnDevice(imagePath: imagePath, result: result)
 
     default:
       result(FlutterMethodNotImplemented)
@@ -365,6 +394,87 @@ final class ArcanaSecurityPlugin: NSObject, FlutterPlugin {
       apply()
     } else {
       DispatchQueue.main.async(execute: apply)
+    }
+  }
+
+  // MARK: - On-Device Apple Vision OCR & QR Detection
+
+  private func recognizeTextOnDevice(imagePath: String, result: @escaping FlutterResult) {
+    let url = URL(fileURLWithPath: imagePath)
+    DispatchQueue.global(qos: .userInitiated).async {
+      let request = VNRecognizeTextRequest { req, err in
+        DispatchQueue.main.async {
+          if let err = err {
+            result(
+              FlutterError(
+                code: "OCR_ERROR",
+                message: err.localizedDescription,
+                details: nil
+              )
+            )
+            return
+          }
+          let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
+          let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+          result(lines.joined(separator: "\n"))
+        }
+      }
+      request.recognitionLevel = .accurate
+      request.usesLanguageCorrection = false
+
+      let handler = VNImageRequestHandler(url: url, options: [:])
+      do {
+        try handler.perform([request])
+      } catch {
+        DispatchQueue.main.async {
+          result(
+            FlutterError(
+              code: "OCR_ERROR",
+              message: error.localizedDescription,
+              details: nil
+            )
+          )
+        }
+      }
+    }
+  }
+
+  private func detectQrOnDevice(imagePath: String, result: @escaping FlutterResult) {
+    let url = URL(fileURLWithPath: imagePath)
+    DispatchQueue.global(qos: .userInitiated).async {
+      let request = VNDetectBarcodesRequest { req, err in
+        DispatchQueue.main.async {
+          if let err = err {
+            result(
+              FlutterError(
+                code: "QR_ERROR",
+                message: err.localizedDescription,
+                details: nil
+              )
+            )
+            return
+          }
+          let observations = (req.results as? [VNBarcodeObservation]) ?? []
+          let payload = observations.first(where: { $0.payloadStringValue != nil })?.payloadStringValue
+          result(payload)
+        }
+      }
+      request.symbologies = [.qr]
+
+      let handler = VNImageRequestHandler(url: url, options: [:])
+      do {
+        try handler.perform([request])
+      } catch {
+        DispatchQueue.main.async {
+          result(
+            FlutterError(
+              code: "QR_ERROR",
+              message: error.localizedDescription,
+              details: nil
+            )
+          )
+        }
+      }
     }
   }
 

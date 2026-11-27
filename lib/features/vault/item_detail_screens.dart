@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/theme/arcana_tokens.dart';
 import '../../app/theme/responsive.dart';
 import '../../app/vault_controller.dart';
 import '../../core/crypto/password_gen.dart';
+import '../../core/crypto/totp.dart';
 import '../../core/storage/vault_models.dart';
 import '../../shared/widgets/arcana_buttons.dart';
 import '../../shared/widgets/arcana_cards.dart';
@@ -290,12 +293,16 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         onCopy: () => _copy('Password', login.password),
       ),
       const SizedBox(height: 10),
-      _DetailFieldTile(
-        label: 'Two-factor authentication',
-        value: login.totpSecret?.isNotEmpty == true
-            ? 'Secret saved · Live 30s TOTP activates in Phase 5'
-            : 'Not configured',
-      ),
+      if (login.totpSecret?.trim().isNotEmpty == true)
+        _LiveTotpTile(
+          rawSecret: login.totpSecret!,
+          onCopyCode: (code) => _copy('Two-factor code', code),
+        )
+      else
+        const _DetailFieldTile(
+          label: 'Two-factor authentication',
+          value: 'Not configured',
+        ),
       if (login.notes?.isNotEmpty == true) ...[
         const SizedBox(height: 10),
         _DetailFieldTile(label: 'Notes', value: login.notes!),
@@ -467,6 +474,132 @@ class _DetailFieldTile extends StatelessWidget {
               icon: Icon(Icons.copy_rounded, size: 18, color: c.accentText),
               onPressed: onCopy,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveTotpTile extends StatefulWidget {
+  const _LiveTotpTile({
+    required this.rawSecret,
+    required this.onCopyCode,
+  });
+
+  final String rawSecret;
+  final ValueChanged<String> onCopyCode;
+
+  @override
+  State<_LiveTotpTile> createState() => _LiveTotpTileState();
+}
+
+class _LiveTotpTileState extends State<_LiveTotpTile> {
+  static const _totp = TotpGenerator();
+  TotpConfig? _config;
+  Timer? _timer;
+  DateTime _now = DateTime.now().toUtc();
+
+  @override
+  void initState() {
+    super.initState();
+    _config = _totp.tryParse(widget.rawSecret);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _now = DateTime.now().toUtc();
+      });
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveTotpTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rawSecret != widget.rawSecret) {
+      _config = _totp.tryParse(widget.rawSecret);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arcana;
+    final config = _config;
+    if (config == null) {
+      return _DetailFieldTile(
+        label: 'Two-factor authentication',
+        value: 'Invalid TOTP secret format',
+        trailingExtra: Icon(Icons.warning_amber_rounded, color: c.warning),
+      );
+    }
+
+    final code = _totp.generateCode(config, now: _now);
+    final formatted = TotpGenerator.formatGrouped(code);
+    final remaining = _totp.remainingSeconds(config, now: _now);
+    final progress = _totp.remainingProgress(config, now: _now);
+    final ringColor = remaining <= 5 ? c.danger : c.accentText;
+
+    final label = config.issuer != null && config.issuer!.isNotEmpty
+        ? 'Two-factor authentication · ${config.issuer}'
+        : 'Two-factor authentication';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(ArcanaRadii.input),
+        border: Border.all(color: c.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: ArcanaTextStyles.caption(c.textSecondary)),
+                const SizedBox(height: 6),
+                Text(
+                  formatted,
+                  style: ArcanaTextStyles.sectionTitle(c.textPrimary).copyWith(
+                    fontSize: 22,
+                    letterSpacing: 1.5,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 34,
+            height: 34,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CircularProgressIndicator(
+                  value: progress,
+                  strokeWidth: 3,
+                  backgroundColor: c.border,
+                  color: ringColor,
+                ),
+                Text(
+                  '${remaining}s',
+                  style: ArcanaTextStyles.caption(
+                    remaining <= 5 ? c.danger : c.textSecondary,
+                  ).copyWith(fontSize: 10, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: 'Copy Two-factor code',
+            icon: Icon(Icons.copy_rounded, size: 18, color: c.accentText),
+            onPressed: () => widget.onCopyCode(code),
+          ),
         ],
       ),
     );

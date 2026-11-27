@@ -13,6 +13,7 @@ import '../core/crypto/argon2id_kdf.dart';
 import '../core/crypto/key_hierarchy.dart';
 import '../core/crypto/password_gen.dart';
 import '../core/network/api_client.dart';
+import '../core/network/hibp_client.dart';
 import '../core/network/sync_engine.dart';
 import '../core/platform/auto_lock_manager.dart';
 import '../core/platform/biometric_channel.dart';
@@ -21,6 +22,7 @@ import '../core/platform/screen_guard.dart';
 import '../core/platform/secure_storage.dart';
 import '../core/storage/sqlcipher_db.dart';
 import '../core/storage/vault_models.dart';
+import '../core/storage/vault_portability.dart';
 
 /// High-level lock/onboarding gate state.
 enum VaultAuthStage {
@@ -54,6 +56,9 @@ final class VaultHealthSummary {
     required this.attentionCount,
     required this.weakItems,
     required this.reusedGroups,
+    this.staleItems = const <LoginItem>[],
+    this.breachedItems = const <LoginItem>[],
+    this.breachCounts = const <String, int>{},
   });
 
   final int score;
@@ -61,6 +66,9 @@ final class VaultHealthSummary {
   final int attentionCount;
   final List<LoginItem> weakItems;
   final List<List<LoginItem>> reusedGroups;
+  final List<LoginItem> staleItems;
+  final List<LoginItem> breachedItems;
+  final Map<String, int> breachCounts;
 }
 
 /// Local notification item for `10 · Notifications`.
@@ -221,8 +229,8 @@ final class VaultSecurityPreferences {
 }
 
 /// Application state controller coordinating Phase 1 cryptography, SQLCipher
-/// storage, Phase 2 Flutter UI flows, Phase 3 platform hardening, and Phase 4
-/// Cloudflare Workers + D1 encrypted sync.
+/// storage, Phase 2 Flutter UI flows, Phase 3 platform hardening, Phase 4
+/// Cloudflare Workers + D1 encrypted sync, and Phase 5 TOTP/HIBP/Portability.
 final class VaultController extends ChangeNotifier {
   VaultController({
     Argon2idParams kdfParams = Argon2idParams.production,
@@ -233,6 +241,8 @@ final class VaultController extends ChangeNotifier {
     ScreenGuard? screenGuard,
     SyncApiClient? apiClient,
     SyncEngine? syncEngine,
+    HibpClient? hibpClient,
+    VaultPortability? portability,
     bool autoPromptBiometrics = true,
   }) : this._(
           kdfParams,
@@ -248,6 +258,9 @@ final class VaultController extends ChangeNotifier {
           apiClient ?? SyncApiClient(),
           apiClient == null,
           syncEngine,
+          hibpClient ?? HibpClient(),
+          hibpClient == null,
+          portability ?? VaultPortability(kdfParams: kdfParams),
           autoPromptBiometrics,
         );
 
@@ -265,6 +278,9 @@ final class VaultController extends ChangeNotifier {
     this._apiClient,
     this._ownsApiClient,
     SyncEngine? syncEngine,
+    this._hibpClient,
+    this._ownsHibpClient,
+    this._portability,
     this.autoPromptBiometrics,
   ) {
     _keyHierarchy = KeyHierarchy(kdf: _kdf, cipher: _cipher);
@@ -279,6 +295,8 @@ final class VaultController extends ChangeNotifier {
     ScreenGuard? screenGuard,
     SyncApiClient? apiClient,
     SyncEngine? syncEngine,
+    HibpClient? hibpClient,
+    VaultPortability? portability,
     bool autoPromptBiometrics = false,
   }) {
     return VaultController(
@@ -289,6 +307,9 @@ final class VaultController extends ChangeNotifier {
       screenGuard: screenGuard,
       apiClient: apiClient,
       syncEngine: syncEngine,
+      hibpClient: hibpClient,
+      portability:
+          portability ?? VaultPortability(kdfParams: Argon2idParams.fastForTest),
       autoPromptBiometrics: autoPromptBiometrics,
     );
   }
@@ -307,7 +328,16 @@ final class VaultController extends ChangeNotifier {
   final SyncApiClient _apiClient;
   final bool _ownsApiClient;
   late final SyncEngine _syncEngine;
+  final HibpClient _hibpClient;
+  final bool _ownsHibpClient;
+  final VaultPortability _portability;
   final bool autoPromptBiometrics;
+
+  HibpBreachReport? _hibpReport;
+  bool _isCheckingBreaches = false;
+  int _breachProgressCurrent = 0;
+  int _breachProgressTotal = 0;
+  String? _breachError;
 
   VaultDatabase? _db;
   VaultBootstrapEnvelope? _envelope;
@@ -359,6 +389,16 @@ final class VaultController extends ChangeNotifier {
   DateTime? get lastSyncedAt => _lastSyncedAt;
   List<RemoteDevice> get connectedDevices =>
       List.unmodifiable(_connectedDevices);
+
+  HibpBreachReport? get hibpReport => _hibpReport;
+  bool get isCheckingBreaches => _isCheckingBreaches;
+  double? get breachProgress => _isCheckingBreaches && _breachProgressTotal > 0
+      ? _breachProgressCurrent / _breachProgressTotal
+      : null;
+  String get breachProgressText => _isCheckingBreaches
+      ? 'Checking $_breachProgressCurrent of $_breachProgressTotal unique prefixes…'
+      : '';
+  String? get breachError => _breachError;
 
   String get syncStatusLabel {
     if (!isCloudLinked) {
@@ -1533,7 +1573,7 @@ final class VaultController extends ChangeNotifier {
     notifyListeners();
   }
 
-  VaultHealthSummary computeHealth() {
+  VaultHealthSummary computeHealth({DateTime? now}) {
     final logins = _items.whereType<LoginItem>().toList();
     if (logins.isEmpty) {
       return const VaultHealthSummary(
@@ -1545,17 +1585,26 @@ final class VaultController extends ChangeNotifier {
       );
     }
 
+    final referenceNow = (now ?? DateTime.now()).toUtc();
     final weak = <LoginItem>[];
+    final stale = <LoginItem>[];
+    final breached = <LoginItem>[];
+    final breachCounts = <String, int>{};
     final byPassword = <String, List<LoginItem>>{};
-    var strongCount = 0;
 
     for (final login in logins) {
       final result = passwordGenerator.evaluateStrength(login.password);
       if (result.strength == PasswordStrength.weak ||
           login.password.length < 12) {
         weak.add(login);
-      } else {
-        strongCount++;
+      }
+      if (referenceNow.difference(login.updatedAt.toUtc()).inDays > 180) {
+        stale.add(login);
+      }
+      final hitCount = _hibpReport?.breachCountByLoginId[login.id] ?? 0;
+      if (hitCount > 0) {
+        breached.add(login);
+        breachCounts[login.id] = hitCount;
       }
       if (login.password.isNotEmpty) {
         (byPassword[login.password] ??= <LoginItem>[]).add(login);
@@ -1567,19 +1616,147 @@ final class VaultController extends ChangeNotifier {
     final reusedCount = reusedGroups.fold<int>(0, (sum, g) => sum + g.length);
     final attentionSet = <String>{
       ...weak.map((e) => e.id),
+      ...stale.map((e) => e.id),
+      ...breached.map((e) => e.id),
       for (final g in reusedGroups) ...g.map((e) => e.id),
     };
+    final strongCount = logins.length - attentionSet.length;
 
-    final penalty = weak.length * 12 + reusedCount * 8;
-    final score = (100 - penalty).clamp(10, 100);
+    final penalty = weak.length * 12 +
+        reusedCount * 8 +
+        stale.length * 5 +
+        breached.length * 20;
+    final score = (100 - penalty).clamp(0, 100);
 
     return VaultHealthSummary(
       score: score,
-      strongCount: strongCount,
+      strongCount: strongCount < 0 ? 0 : strongCount,
       attentionCount: attentionSet.length,
       weakItems: weak,
       reusedGroups: reusedGroups,
+      staleItems: stale,
+      breachedItems: breached,
+      breachCounts: breachCounts,
     );
+  }
+
+  /// Runs an on-demand k-anonymity HIBP password breach check across all
+  /// decrypted login items. Only 5-char SHA-1 hex prefixes leave the device.
+  Future<HibpBreachReport?> runBreachCheck() async {
+    final db = _requireUnlockedDb();
+    if (_isCheckingBreaches) return _hibpReport;
+
+    final logins = _items.whereType<LoginItem>().toList();
+    _isCheckingBreaches = true;
+    _breachError = null;
+    _breachProgressCurrent = 0;
+    _breachProgressTotal = 0;
+    notifyListeners();
+
+    try {
+      final report = await _hibpClient.checkLogins(
+        logins,
+        onProgress: (completed, total) {
+          _breachProgressCurrent = completed;
+          _breachProgressTotal = total;
+          notifyListeners();
+        },
+      );
+      _hibpReport = report;
+      db.logActivity(
+        ActivityEntry(
+          id: _uuid.v4(),
+          title: 'Security center',
+          action: report.compromisedCount == 0
+              ? 'Breach check clear (${report.totalLoginsChecked} logins)'
+              : 'Breach check found ${report.compromisedCount} exposed login(s)',
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      _reloadDecryptedState();
+      return report;
+    } on HttpExceptionWithStatus catch (e) {
+      _breachError = e.message;
+      return null;
+    } catch (e) {
+      _breachError = 'Breach check failed: $e';
+      return null;
+    } finally {
+      _isCheckingBreaches = false;
+      notifyListeners();
+    }
+  }
+
+  /// Exports the unlocked vault as an encrypted `.arcana` backup JSON string.
+  Future<String> exportEncryptedBackup(String passphrase) async {
+    final db = _requireUnlockedDb();
+    final jsonText = await _portability.exportEncryptedArchive(
+      db: db,
+      passphrase: passphrase,
+    );
+    db.logActivity(
+      ActivityEntry(
+        id: _uuid.v4(),
+        title: 'Encrypted backup',
+        action: 'Exported .arcana backup archive',
+        createdAt: DateTime.now().toUtc(),
+      ),
+    );
+    _reloadDecryptedState();
+    notifyListeners();
+    return jsonText;
+  }
+
+  /// Imports items and folders from an encrypted `.arcana` backup archive.
+  Future<VaultImportResult> importEncryptedBackup({
+    required String archiveJsonText,
+    required String passphrase,
+  }) async {
+    final db = _requireUnlockedDb();
+    final result = await _portability.importEncryptedArchive(
+      db: db,
+      archiveJsonText: archiveJsonText,
+      passphrase: passphrase,
+    );
+    db.logActivity(
+      ActivityEntry(
+        id: _uuid.v4(),
+        title: 'Encrypted backup',
+        action:
+            'Imported ${result.importedItems} item(s) from .arcana archive',
+        createdAt: DateTime.now().toUtc(),
+      ),
+    );
+    _reloadDecryptedState();
+    notifyListeners();
+    scheduleBackgroundSync();
+    return result;
+  }
+
+  /// Parses Chrome CSV, Bitwarden CSV/JSON, or 1Password CSV strictly in memory
+  /// and encrypts imported logins directly into SQLCipher + SyncQueue.
+  VaultImportResult importThirdPartyBackup({
+    required VaultImportFormat format,
+    required String rawContent,
+  }) {
+    final db = _requireUnlockedDb();
+    final result = _portability.importThirdParty(
+      db: db,
+      format: format,
+      rawContent: rawContent,
+    );
+    db.logActivity(
+      ActivityEntry(
+        id: _uuid.v4(),
+        title: 'Vault import',
+        action: 'Imported ${result.importedItems} item(s) via ${format.label}',
+        createdAt: DateTime.now().toUtc(),
+      ),
+    );
+    _reloadDecryptedState();
+    notifyListeners();
+    scheduleBackgroundSync();
+    return result;
   }
 
   VaultDatabase _requireUnlockedDb() {
@@ -1644,6 +1821,9 @@ final class VaultController extends ChangeNotifier {
     }
     if (_ownsApiClient) {
       _apiClient.dispose();
+    }
+    if (_ownsHibpClient) {
+      _hibpClient.dispose();
     }
     _db?.lock();
     super.dispose();
