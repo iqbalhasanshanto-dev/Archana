@@ -23,7 +23,7 @@ class ArcanaApp extends StatefulWidget {
   State<ArcanaApp> createState() => _ArcanaAppState();
 }
 
-class _ArcanaAppState extends State<ArcanaApp> {
+class _ArcanaAppState extends State<ArcanaApp> with WidgetsBindingObserver {
   late final VaultController _controller;
   late final bool _ownsController;
   late final AutoLockManager _autoLockManager;
@@ -31,6 +31,7 @@ class _ArcanaAppState extends State<ArcanaApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? VaultController();
     _autoLockManager = AutoLockManager(
@@ -40,6 +41,14 @@ class _ArcanaAppState extends State<ArcanaApp> {
     )..start();
     _controller.addListener(_syncAutoLock);
     unawaited(_controller.initialize(skipSplashDelay: widget.skipSplashDelay));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _controller.stage == VaultAuthStage.unlocked) {
+      _controller.scheduleBackgroundSync();
+    }
   }
 
   void _syncAutoLock() {
@@ -52,6 +61,7 @@ class _ArcanaAppState extends State<ArcanaApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_syncAutoLock);
     _autoLockManager.dispose();
     if (_ownsController) {

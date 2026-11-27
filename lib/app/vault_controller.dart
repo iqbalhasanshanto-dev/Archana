@@ -12,6 +12,8 @@ import '../core/crypto/aead_cipher.dart';
 import '../core/crypto/argon2id_kdf.dart';
 import '../core/crypto/key_hierarchy.dart';
 import '../core/crypto/password_gen.dart';
+import '../core/network/api_client.dart';
+import '../core/network/sync_engine.dart';
 import '../core/platform/auto_lock_manager.dart';
 import '../core/platform/biometric_channel.dart';
 import '../core/platform/clipboard_guard.dart';
@@ -33,6 +35,15 @@ enum ArcanaTab {
   overview,
   vault,
   generator,
+}
+
+/// Live encrypted cloud synchronization status.
+enum VaultSyncState {
+  idle,
+  syncing,
+  synced,
+  offline,
+  error,
 }
 
 /// Summary of vault security posture derived locally from decrypted items.
@@ -152,6 +163,8 @@ final class VaultSecurityPreferences {
     this.autoLockTimeout = AutoLockTimeout.fiveMinutes,
     this.clipboardClearSeconds = 30,
     this.screenProtectionEnabled = true,
+    this.cloudBaseUrl = SyncApiClient.defaultBaseUrl,
+    this.cloudDeviceId,
   });
 
   factory VaultSecurityPreferences.fromJson(Map<String, dynamic> json) {
@@ -164,6 +177,9 @@ final class VaultSecurityPreferences {
           (json['clipboardClearSeconds'] as num?)?.toInt() ?? 30,
       screenProtectionEnabled:
           json['screenProtectionEnabled'] as bool? ?? true,
+      cloudBaseUrl:
+          (json['cloudBaseUrl'] as String?) ?? SyncApiClient.defaultBaseUrl,
+      cloudDeviceId: json['cloudDeviceId'] as String?,
     );
   }
 
@@ -171,12 +187,16 @@ final class VaultSecurityPreferences {
   final AutoLockTimeout autoLockTimeout;
   final int clipboardClearSeconds;
   final bool screenProtectionEnabled;
+  final String cloudBaseUrl;
+  final String? cloudDeviceId;
 
   VaultSecurityPreferences copyWith({
     bool? biometricsEnabled,
     AutoLockTimeout? autoLockTimeout,
     int? clipboardClearSeconds,
     bool? screenProtectionEnabled,
+    String? cloudBaseUrl,
+    String? cloudDeviceId,
   }) {
     return VaultSecurityPreferences(
       biometricsEnabled: biometricsEnabled ?? this.biometricsEnabled,
@@ -185,6 +205,8 @@ final class VaultSecurityPreferences {
           clipboardClearSeconds ?? this.clipboardClearSeconds,
       screenProtectionEnabled:
           screenProtectionEnabled ?? this.screenProtectionEnabled,
+      cloudBaseUrl: cloudBaseUrl ?? this.cloudBaseUrl,
+      cloudDeviceId: cloudDeviceId ?? this.cloudDeviceId,
     );
   }
 
@@ -192,12 +214,15 @@ final class VaultSecurityPreferences {
         'autoLockTimeout': autoLockTimeout.name,
         'biometricsEnabled': biometricsEnabled,
         'clipboardClearSeconds': clipboardClearSeconds,
+        'cloudBaseUrl': cloudBaseUrl,
+        if (cloudDeviceId != null) 'cloudDeviceId': cloudDeviceId,
         'screenProtectionEnabled': screenProtectionEnabled,
       };
 }
 
 /// Application state controller coordinating Phase 1 cryptography, SQLCipher
-/// storage, Phase 2 Flutter UI flows, and Phase 3 platform security hardening.
+/// storage, Phase 2 Flutter UI flows, Phase 3 platform hardening, and Phase 4
+/// Cloudflare Workers + D1 encrypted sync.
 final class VaultController extends ChangeNotifier {
   VaultController({
     Argon2idParams kdfParams = Argon2idParams.production,
@@ -206,6 +231,8 @@ final class VaultController extends ChangeNotifier {
     SecureStorage? secureStorage,
     ClipboardGuard? clipboardGuard,
     ScreenGuard? screenGuard,
+    SyncApiClient? apiClient,
+    SyncEngine? syncEngine,
     bool autoPromptBiometrics = true,
   }) : this._(
           kdfParams,
@@ -218,6 +245,9 @@ final class VaultController extends ChangeNotifier {
           clipboardGuard ?? ClipboardGuard(),
           clipboardGuard == null,
           screenGuard ?? ScreenGuard(),
+          apiClient ?? SyncApiClient(),
+          apiClient == null,
+          syncEngine,
           autoPromptBiometrics,
         );
 
@@ -232,9 +262,13 @@ final class VaultController extends ChangeNotifier {
     this.clipboardGuard,
     this._ownsClipboardGuard,
     this.screenGuard,
+    this._apiClient,
+    this._ownsApiClient,
+    SyncEngine? syncEngine,
     this.autoPromptBiometrics,
   ) {
     _keyHierarchy = KeyHierarchy(kdf: _kdf, cipher: _cipher);
+    _syncEngine = syncEngine ?? SyncEngine(apiClient: _apiClient, cipher: _cipher);
   }
 
   /// Fast test configuration so widget tests run Argon2id in milliseconds.
@@ -243,6 +277,8 @@ final class VaultController extends ChangeNotifier {
     SecureStorage? secureStorage,
     ClipboardGuard? clipboardGuard,
     ScreenGuard? screenGuard,
+    SyncApiClient? apiClient,
+    SyncEngine? syncEngine,
     bool autoPromptBiometrics = false,
   }) {
     return VaultController(
@@ -251,6 +287,8 @@ final class VaultController extends ChangeNotifier {
       secureStorage: secureStorage,
       clipboardGuard: clipboardGuard,
       screenGuard: screenGuard,
+      apiClient: apiClient,
+      syncEngine: syncEngine,
       autoPromptBiometrics: autoPromptBiometrics,
     );
   }
@@ -266,6 +304,9 @@ final class VaultController extends ChangeNotifier {
   final ClipboardGuard clipboardGuard;
   final bool _ownsClipboardGuard;
   final ScreenGuard screenGuard;
+  final SyncApiClient _apiClient;
+  final bool _ownsApiClient;
+  late final SyncEngine _syncEngine;
   final bool autoPromptBiometrics;
 
   VaultDatabase? _db;
@@ -274,6 +315,14 @@ final class VaultController extends ChangeNotifier {
   bool _initialized = false;
   bool _biometricsAvailable = false;
   BiometricType _biometricType = BiometricType.none;
+
+  CloudSession? _cloudSession;
+  VaultSyncState _syncState = VaultSyncState.idle;
+  String? _syncError;
+  int _pendingSyncCount = 0;
+  DateTime? _lastSyncedAt;
+  bool _syncInFlight = false;
+  List<RemoteDevice> _connectedDevices = const <RemoteDevice>[];
 
   VaultAuthStage _stage = VaultAuthStage.splash;
   ArcanaTab _currentTab = ArcanaTab.overview;
@@ -301,6 +350,35 @@ final class VaultController extends ChangeNotifier {
   AutoLockTimeout get autoLockTimeout => _securityPrefs.autoLockTimeout;
   int get clipboardClearSeconds => _securityPrefs.clipboardClearSeconds;
   bool get screenProtectionEnabled => _securityPrefs.screenProtectionEnabled;
+
+  String get cloudBaseUrl => _securityPrefs.cloudBaseUrl;
+  bool get isCloudLinked => _cloudSession != null;
+  VaultSyncState get syncState => _syncState;
+  String? get syncError => _syncError;
+  int get pendingSyncCount => _pendingSyncCount;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+  List<RemoteDevice> get connectedDevices =>
+      List.unmodifiable(_connectedDevices);
+
+  String get syncStatusLabel {
+    if (!isCloudLinked) {
+      return 'Encrypted locally · Connect Cloud Sync in Settings';
+    }
+    return switch (_syncState) {
+      VaultSyncState.syncing => 'Syncing encrypted changes…',
+      VaultSyncState.synced => _pendingSyncCount > 0
+          ? 'Synced · $_pendingSyncCount pending'
+          : 'All changes synced · ${_formatRelativeSync(_lastSyncedAt)}',
+      VaultSyncState.offline => _pendingSyncCount > 0
+          ? 'Offline · $_pendingSyncCount pending'
+          : 'Offline · Encrypted locally',
+      VaultSyncState.error =>
+        _syncError != null ? 'Sync issue · $_syncError' : 'Sync error',
+      VaultSyncState.idle => _pendingSyncCount > 0
+          ? '$_pendingSyncCount encrypted changes pending sync'
+          : 'Cloud sync linked',
+    };
+  }
 
   List<Folder> get folders => List.unmodifiable(_folders);
   List<VaultItem> get items => List.unmodifiable(_items);
@@ -549,11 +627,15 @@ final class VaultController extends ChangeNotifier {
         );
         await db.unlock(vaultKey);
         _db = db;
+        _loadCloudSessionFromDb(db);
         _reloadDecryptedState();
         if (_notifications.isEmpty) {
           _seedInitialNotifications();
         }
         _stage = VaultAuthStage.unlocked;
+        if (isCloudLinked) {
+          unawaited(syncNow());
+        }
         return true;
       } finally {
         vaultKey.wipe();
@@ -623,8 +705,26 @@ final class VaultController extends ChangeNotifier {
           );
           await db.unlock(vaultKey);
           _db = db;
+          _loadCloudSessionFromDb(db);
           _reloadDecryptedState();
           _stage = VaultAuthStage.unlocked;
+          if (_cloudSession != null) {
+            final authVerifierB64 =
+                rotation.newSecrets.authKey.runUnlocked(base64Encode);
+            try {
+              await _apiClient.updateKeyEnvelope(
+                session: _cloudSession!,
+                encryptedVaultKey: updatedEnv.encryptedVaultKey,
+                kdfSaltBase64: updatedEnv.kdfSaltBase64,
+                kdfParams: updatedEnv.kdfParams,
+                authVerifierBase64: authVerifierB64,
+                keyVersion: updatedEnv.keyVersion,
+                onSessionRefreshed: _persistUpdatedCloudSession,
+              );
+            } catch (_) {
+              // Offline rotation succeeds locally; cloud envelope syncs on demand.
+            }
+          }
           return true;
         } finally {
           rotation.newSecrets.wipeAll();
@@ -700,6 +800,23 @@ final class VaultController extends ChangeNotifier {
               createdAt: DateTime.now().toUtc(),
             ),
           );
+          if (_cloudSession != null) {
+            final authVerifierB64 =
+                rotation.newSecrets.authKey.runUnlocked(base64Encode);
+            try {
+              await _apiClient.updateKeyEnvelope(
+                session: _cloudSession!,
+                encryptedVaultKey: updatedEnv.encryptedVaultKey,
+                kdfSaltBase64: updatedEnv.kdfSaltBase64,
+                kdfParams: updatedEnv.kdfParams,
+                authVerifierBase64: authVerifierB64,
+                keyVersion: updatedEnv.keyVersion,
+                onSessionRefreshed: _persistUpdatedCloudSession,
+              );
+            } catch (_) {
+              // Offline rotation succeeds locally.
+            }
+          }
           _reloadDecryptedState();
           return true;
         } finally {
@@ -722,6 +839,10 @@ final class VaultController extends ChangeNotifier {
   void lockVault() {
     _db?.lock();
     _db = null;
+    _cloudSession = null;
+    _connectedDevices = const <RemoteDevice>[];
+    _syncState = VaultSyncState.idle;
+    _pendingSyncCount = 0;
     _folders = const <Folder>[];
     _items = const <VaultItem>[];
     _activities = const <ActivityEntry>[];
@@ -841,12 +962,16 @@ final class VaultController extends ChangeNotifier {
           ),
         );
         _db = db;
+        _loadCloudSessionFromDb(db);
         _reloadDecryptedState();
         if (_notifications.isEmpty) {
           _seedInitialNotifications();
         }
         _stage = VaultAuthStage.unlocked;
         await screenGuard.setProtected(_securityPrefs.screenProtectionEnabled);
+        if (isCloudLinked) {
+          unawaited(syncNow());
+        }
         return true;
       } finally {
         vaultKey.wipe();
@@ -904,6 +1029,414 @@ final class VaultController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
+  // Cloudflare Zero-Knowledge Sync (Phase 4)
+  // ---------------------------------------------------------------------------
+
+  Future<void> setCloudBaseUrl(String baseUrl) async {
+    final trimmed = baseUrl.trim();
+    if (trimmed.isEmpty) return;
+    _securityPrefs = _securityPrefs.copyWith(cloudBaseUrl: trimmed);
+    await _savePreferences();
+    final session = _cloudSession;
+    final db = _db;
+    if (session != null && db != null && db.isUnlocked) {
+      await _persistUpdatedCloudSession(session.copyWith(baseUrl: trimmed));
+    }
+    notifyListeners();
+  }
+
+  /// Registers the currently unlocked local vault with Cloudflare Workers + D1
+  /// without ever sending plaintext secrets or Master Key.
+  Future<bool> linkCloudAccount({
+    required String masterPassword,
+    String? baseUrl,
+    String? deviceName,
+  }) async {
+    final db = _db;
+    final env = _envelope;
+    if (db == null || !db.isUnlocked || env == null) {
+      _lastError = 'Unlock your vault before linking Cloud Sync.';
+      notifyListeners();
+      return false;
+    }
+
+    final targetUrl = (baseUrl ?? _securityPrefs.cloudBaseUrl).trim();
+    _isBusy = true;
+    _lastError = null;
+    notifyListeners();
+
+    final secrets = await _kdf.deriveAll(
+      masterPassword: masterPassword,
+      salt: env.kdfSalt,
+      params: env.kdfParams,
+    );
+    try {
+      // Verify Master Password locally before transmitting AuthKey verifier.
+      final checkVk = _keyHierarchy.unwrapVaultKeyWithKek(
+        encryptedVaultKey: env.encryptedVaultKey,
+        kek: secrets.kek,
+        userId: env.userId,
+        keyVersion: env.keyVersion,
+      );
+      checkVk.wipe();
+
+      final authVerifier = secrets.authKey.runUnlocked(base64Encode);
+      final authResult = await _apiClient.register(
+        baseUrl: targetUrl,
+        userId: env.userId,
+        email: env.email,
+        authVerifierBase64: authVerifier,
+        kdfSaltBase64: env.kdfSaltBase64,
+        kdfParams: env.kdfParams,
+        encryptedVaultKey: env.encryptedVaultKey,
+        recoveryEncryptedVaultKey: env.recoveryEncryptedVaultKey,
+        deviceName: deviceName ?? _defaultDeviceName(),
+        platform: _currentPlatformWire(),
+      );
+
+      final session = CloudSession(
+        baseUrl: targetUrl,
+        userId: authResult.userId,
+        deviceId: authResult.deviceId,
+        accessToken: authResult.accessToken,
+        refreshToken: authResult.refreshToken,
+        keyVersion: authResult.keyVersion,
+      );
+      _securityPrefs = _securityPrefs.copyWith(
+        cloudBaseUrl: targetUrl,
+        cloudDeviceId: authResult.deviceId,
+      );
+      await _savePreferences();
+      await _persistUpdatedCloudSession(session);
+      db.logActivity(
+        ActivityEntry(
+          id: _uuid.v4(),
+          title: 'Cloud sync',
+          action: 'Cloud account linked',
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      _reloadDecryptedState();
+      await syncNow();
+      return true;
+    } on AeadAuthenticationException {
+      _lastError = 'Master password does not match this vault.';
+      return false;
+    } on ApiException catch (e) {
+      _lastError = e.message;
+      return false;
+    } finally {
+      secrets.wipeAll();
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Signs into an existing synced Arcana account on this device (Mac or
+  /// Android), downloads wrapped `VaultKey`, unwraps it locally, unlocks
+  /// SQLCipher, and pulls encrypted items from Cloudflare D1.
+  Future<bool> signInExistingCloudVault({
+    required String email,
+    required String masterPassword,
+    String fullName = 'Adam James',
+    String? baseUrl,
+    String? deviceName,
+  }) async {
+    final targetUrl = (baseUrl ?? _securityPrefs.cloudBaseUrl).trim();
+    _isBusy = true;
+    _lastError = null;
+    notifyListeners();
+
+    try {
+      final remoteKdf = await _apiClient.fetchKdfParams(
+        baseUrl: targetUrl,
+        email: email,
+      );
+      final saltBytes = base64Decode(remoteKdf.kdfSaltBase64);
+      final secrets = await _kdf.deriveAll(
+        masterPassword: masterPassword,
+        salt: saltBytes,
+        params: remoteKdf.kdfParams,
+      );
+
+      try {
+        final authVerifier = secrets.authKey.runUnlocked(base64Encode);
+        final loginRes = await _apiClient.login(
+          baseUrl: targetUrl,
+          email: email,
+          authVerifierBase64: authVerifier,
+          deviceId: _securityPrefs.cloudDeviceId,
+          deviceName: deviceName ?? _defaultDeviceName(),
+          platform: _currentPlatformWire(),
+        );
+
+        final remoteEncVk = loginRes.encryptedVaultKey;
+        final remoteRecVk = loginRes.recoveryEncryptedVaultKey;
+        if (remoteEncVk == null || remoteRecVk == null) {
+          _lastError = 'Server returned incomplete vault key envelope.';
+          return false;
+        }
+
+        final vaultKey = _keyHierarchy.unwrapVaultKeyWithKek(
+          encryptedVaultKey: remoteEncVk,
+          kek: secrets.kek,
+          userId: loginRes.userId,
+          keyVersion: loginRes.keyVersion,
+        );
+
+        try {
+          final envelope = VaultBootstrapEnvelope(
+            userId: loginRes.userId,
+            fullName: fullName.trim().isEmpty ? 'Arcana User' : fullName.trim(),
+            email: email.trim().toLowerCase(),
+            kdfSaltBase64: loginRes.kdfSaltBase64 ?? remoteKdf.kdfSaltBase64,
+            kdfParams: loginRes.kdfParams ?? remoteKdf.kdfParams,
+            encryptedVaultKey: remoteEncVk,
+            recoveryEncryptedVaultKey: remoteRecVk,
+            keyVersion: loginRes.keyVersion,
+          );
+          final envFile = await _envelopeFile();
+          envFile.parent.createSync(recursive: true);
+          envFile.writeAsStringSync(jsonEncode(envelope.toJson()));
+          _envelope = envelope;
+          _initialized = true;
+
+          final db = VaultDatabase(
+            dbPath: await _dbPath(),
+            cipher: _cipher,
+            keyHierarchy: _keyHierarchy,
+          );
+          await db.unlock(vaultKey);
+          db.setMetadata('user_id', loginRes.userId);
+          db.setMetadata('email', envelope.email);
+
+          final session = CloudSession(
+            baseUrl: targetUrl,
+            userId: loginRes.userId,
+            deviceId: loginRes.deviceId,
+            accessToken: loginRes.accessToken,
+            refreshToken: loginRes.refreshToken,
+            keyVersion: loginRes.keyVersion,
+          );
+          _db = db;
+          _securityPrefs = _securityPrefs.copyWith(
+            cloudBaseUrl: targetUrl,
+            cloudDeviceId: loginRes.deviceId,
+          );
+          await _savePreferences();
+          await _persistUpdatedCloudSession(session);
+
+          db.logActivity(
+            ActivityEntry(
+              id: _uuid.v4(),
+              title: deviceName ?? _defaultDeviceName(),
+              action: 'Signed in via Cloud Sync',
+              createdAt: DateTime.now().toUtc(),
+            ),
+          );
+          _reloadDecryptedState();
+          _seedInitialNotifications();
+          if (loginRes.devicesCount > 1 || loginRes.isNewDevice) {
+            _addNewDeviceNotification(deviceName ?? _defaultDeviceName());
+          }
+          _stage = VaultAuthStage.unlocked;
+          _currentTab = ArcanaTab.overview;
+          await screenGuard.setProtected(
+            _securityPrefs.screenProtectionEnabled,
+          );
+          await syncNow();
+          return true;
+        } finally {
+          vaultKey.wipe();
+        }
+      } finally {
+        secrets.wipeAll();
+      }
+    } on ApiException catch (e) {
+      _lastError = e.message;
+      return false;
+    } on AeadAuthenticationException {
+      _lastError = 'Unable to decrypt vault key with entered password.';
+      return false;
+    } finally {
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Synchronizes outbox mutations and pulls encrypted deltas from Cloudflare D1.
+  Future<SyncRunResult?> syncNow() async {
+    final db = _db;
+    final session = _cloudSession;
+    if (_syncInFlight || db == null || !db.isUnlocked || session == null) {
+      return null;
+    }
+
+    _syncInFlight = true;
+    _syncState = VaultSyncState.syncing;
+    _syncError = null;
+    notifyListeners();
+
+    try {
+      final result = await _syncEngine.synchronize(
+        db: db,
+        session: session,
+        onSessionRefreshed: _persistUpdatedCloudSession,
+      );
+      _lastSyncedAt = result.syncedAt;
+      _syncState = VaultSyncState.synced;
+      _reloadDecryptedState();
+      return result;
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        _syncState = VaultSyncState.offline;
+      } else if (e.statusCode == 401) {
+        _syncState = VaultSyncState.error;
+        _syncError = 'Session revoked or expired. Re-link in Settings.';
+        _cloudSession = null;
+        db.setMetadata('cloud_session', '');
+      } else {
+        _syncState = VaultSyncState.error;
+        _syncError = e.message;
+      }
+      _reloadDecryptedState();
+      return null;
+    } catch (e) {
+      _syncState = VaultSyncState.error;
+      _syncError = e.toString();
+      _reloadDecryptedState();
+      return null;
+    } finally {
+      _syncInFlight = false;
+      notifyListeners();
+    }
+  }
+
+  void scheduleBackgroundSync() {
+    if (!isCloudLinked || _db == null || !_db!.isUnlocked) return;
+    unawaited(syncNow());
+  }
+
+  Future<void> refreshDevices() async {
+    final session = _cloudSession;
+    if (session == null) return;
+    try {
+      _connectedDevices = await _apiClient.listDevices(
+        session: session,
+        onSessionRefreshed: _persistUpdatedCloudSession,
+      );
+      if (_connectedDevices.length > 1 &&
+          !_notifications.any((n) => n.id == 'notif-new-device')) {
+        _addNewDeviceNotification(_connectedDevices.first.deviceName);
+      }
+      notifyListeners();
+    } on ApiException catch (e) {
+      _syncError = e.message;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> revokeDevice(String deviceId) async {
+    final session = _cloudSession;
+    if (session == null) return false;
+    try {
+      await _apiClient.revokeDevice(
+        session: session,
+        deviceId: deviceId,
+        onSessionRefreshed: _persistUpdatedCloudSession,
+      );
+      if (deviceId == session.deviceId) {
+        await disconnectCloudSync();
+      } else {
+        await refreshDevices();
+      }
+      return true;
+    } on ApiException catch (e) {
+      _syncError = e.message;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> disconnectCloudSync() async {
+    _cloudSession = null;
+    _connectedDevices = const <RemoteDevice>[];
+    _syncState = VaultSyncState.idle;
+    _syncError = null;
+    final db = _db;
+    if (db != null && db.isUnlocked) {
+      db.setMetadata('cloud_session', '');
+    }
+    notifyListeners();
+  }
+
+  void _loadCloudSessionFromDb(VaultDatabase db) {
+    final rawSession = db.getMetadata('cloud_session');
+    if (rawSession != null && rawSession.isNotEmpty) {
+      try {
+        _cloudSession = CloudSession.fromJson(
+          jsonDecode(rawSession) as Map<String, dynamic>,
+        );
+      } catch (_) {
+        _cloudSession = null;
+      }
+    } else {
+      _cloudSession = null;
+    }
+    final rawTs = db.getMetadata(SyncEngine.metaLastSyncedAt);
+    final ms = rawTs != null ? int.tryParse(rawTs) : null;
+    _lastSyncedAt =
+        ms != null ? DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true) : null;
+    _syncState =
+        _cloudSession != null && _lastSyncedAt != null
+            ? VaultSyncState.synced
+            : VaultSyncState.idle;
+  }
+
+  Future<void> _persistUpdatedCloudSession(CloudSession updated) async {
+    _cloudSession = updated;
+    final db = _db;
+    if (db != null && db.isUnlocked) {
+      db.setMetadata('cloud_session', jsonEncode(updated.toJson()));
+    }
+  }
+
+  void _addNewDeviceNotification(String deviceName) {
+    final next = ArcanaNotification(
+      id: 'notif-new-device',
+      title: 'New device signed in',
+      subtitle: '$deviceName connected to encrypted sync',
+      body:
+          'Review connected devices in Settings at any time to revoke access.',
+      timestampLabel: 'Just now',
+      actionLabel: 'View settings',
+      icon: Icons.devices_outlined,
+      isUnread: true,
+    );
+    _notifications = <ArcanaNotification>[
+      next,
+      ..._notifications.where((n) => n.id != 'notif-new-device'),
+    ];
+  }
+
+  static String _currentPlatformWire() => Platform.isAndroid ? 'android' : 'macos';
+
+  static String _defaultDeviceName() {
+    final host = Platform.localHostname.trim();
+    if (host.isNotEmpty) return host;
+    return Platform.isAndroid ? 'Android Device' : 'MacBook';
+  }
+
+  static String _formatRelativeSync(DateTime? ts) {
+    if (ts == null) return 'Ready';
+    final diff = DateTime.now().toUtc().difference(ts);
+    if (diff.inSeconds < 45) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  // ---------------------------------------------------------------------------
   // Vault CRUD
   // ---------------------------------------------------------------------------
 
@@ -936,6 +1469,7 @@ final class VaultController extends ChangeNotifier {
     );
     _reloadDecryptedState();
     notifyListeners();
+    scheduleBackgroundSync();
     return folder;
   }
 
@@ -956,6 +1490,7 @@ final class VaultController extends ChangeNotifier {
     );
     _reloadDecryptedState();
     notifyListeners();
+    scheduleBackgroundSync();
   }
 
   Future<void> deleteItem(VaultItem item) async {
@@ -973,6 +1508,7 @@ final class VaultController extends ChangeNotifier {
     );
     _reloadDecryptedState();
     notifyListeners();
+    scheduleBackgroundSync();
   }
 
   void recordCopyEvent(VaultItem item, String fieldLabel) {
@@ -1060,6 +1596,7 @@ final class VaultController extends ChangeNotifier {
     _folders = db.listFolders();
     _items = db.listItems();
     _activities = db.listActivities();
+    _pendingSyncCount = db.syncQueue.countPending();
   }
 
   void _seedInitialNotifications() {
@@ -1067,10 +1604,13 @@ final class VaultController extends ChangeNotifier {
     _notifications = <ArcanaNotification>[
       ArcanaNotification(
         id: 'notif-sync',
-        title: 'Local vault encrypted',
-        subtitle: 'SQLCipher + XChaCha20-Poly1305 active',
-        body:
-            'Your $count vault items are encrypted locally. Cloud sync activates in Phase 4.',
+        title: isCloudLinked ? 'Cloud sync enabled' : 'Local vault encrypted',
+        subtitle: isCloudLinked
+            ? 'Zero-knowledge sync active via Cloudflare Workers'
+            : 'SQLCipher + XChaCha20-Poly1305 active',
+        body: isCloudLinked
+            ? 'Your $count encrypted items sync seamlessly across linked devices.'
+            : 'Your $count vault items are encrypted locally. Link Cloud Sync in Settings to sync across macOS and Android.',
         timestampLabel: 'Just now',
         actionLabel: 'View settings',
         icon: Icons.lock_outline_rounded,
@@ -1101,6 +1641,9 @@ final class VaultController extends ChangeNotifier {
   void dispose() {
     if (_ownsClipboardGuard) {
       clipboardGuard.dispose();
+    }
+    if (_ownsApiClient) {
+      _apiClient.dispose();
     }
     _db?.lock();
     super.dispose();

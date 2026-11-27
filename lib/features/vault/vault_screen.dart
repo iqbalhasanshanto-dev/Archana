@@ -167,8 +167,10 @@ class _VaultScreenState extends State<VaultScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${allItems.length} items · Encrypted locally',
+                    '${allItems.length} items · ${widget.controller.isCloudLinked ? widget.controller.syncStatusLabel : 'Encrypted locally'}',
                     style: ArcanaTextStyles.bodySmall(c.textSecondary),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),

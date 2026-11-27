@@ -253,6 +253,179 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _showWorkerUrlDialog(BuildContext context) async {
+    final c = context.arcana;
+    final urlCtrl = TextEditingController(text: controller.cloudBaseUrl);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Cloud sync server',
+          style: ArcanaTextStyles.sectionTitle(c.textPrimary),
+        ),
+        content: ArcanaTextField(
+          controller: urlCtrl,
+          label: 'Cloudflare Worker URL',
+          hintText: 'http://127.0.0.1:8787',
+          keyboardType: TextInputType.url,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Cancel', style: TextStyle(color: c.textSecondary)),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await controller.setCloudBaseUrl(urlCtrl.text);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            style: FilledButton.styleFrom(backgroundColor: c.accent),
+            child: Text('Save', style: TextStyle(color: c.onAccent)),
+          ),
+        ],
+      ),
+    );
+    urlCtrl.dispose();
+  }
+
+  Future<void> _showLinkCloudDialog(BuildContext context) async {
+    final c = context.arcana;
+    final pwCtrl = TextEditingController();
+    final urlCtrl = TextEditingController(text: controller.cloudBaseUrl);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Enable cloud sync',
+          style: ArcanaTextStyles.sectionTitle(c.textPrimary),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Only encrypted vault blobs and wrapped keys leave your device.',
+              style: ArcanaTextStyles.caption(c.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            ArcanaTextField(
+              controller: urlCtrl,
+              label: 'Cloudflare Worker URL',
+              hintText: 'http://127.0.0.1:8787',
+              keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: 12),
+            ArcanaTextField(
+              controller: pwCtrl,
+              label: 'Confirm master password',
+              obscureText: true,
+              showVisibilityToggle: true,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Cancel', style: TextStyle(color: c.textSecondary)),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final ok = await controller.linkCloudAccount(
+                masterPassword: pwCtrl.text,
+                baseUrl: urlCtrl.text,
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    ok
+                        ? 'Cloud sync linked & encrypted vault synchronized.'
+                        : (controller.lastError ?? 'Unable to link sync.'),
+                  ),
+                ),
+              );
+            },
+            style: FilledButton.styleFrom(backgroundColor: c.accent),
+            child: Text('Link & Sync', style: TextStyle(color: c.onAccent)),
+          ),
+        ],
+      ),
+    );
+    pwCtrl.dispose();
+    urlCtrl.dispose();
+  }
+
+  Future<void> _showDevicesSheet(BuildContext context) async {
+    final c = context.arcana;
+    await controller.refreshDevices();
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(ArcanaRadii.sheet)),
+      ),
+      builder: (ctx) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          final devices = controller.connectedDevices;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Connected devices',
+                    style: ArcanaTextStyles.headerTitle(c.textPrimary),
+                  ),
+                  const SizedBox(height: 12),
+                  if (devices.isEmpty)
+                    Text(
+                      'No synced devices found.',
+                      style: ArcanaTextStyles.bodySmall(c.textSecondary),
+                    )
+                  else
+                    for (final d in devices)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          d.platform == 'android'
+                              ? Icons.smartphone_rounded
+                              : Icons.laptop_mac_rounded,
+                          color: c.accentText,
+                        ),
+                        title: Text(
+                          d.isCurrent
+                              ? '${d.deviceName} (This device)'
+                              : d.deviceName,
+                          style: ArcanaTextStyles.bodyMedium(c.textPrimary),
+                        ),
+                        subtitle: Text(
+                          d.platform,
+                          style: ArcanaTextStyles.caption(c.textSecondary),
+                        ),
+                        trailing: d.isCurrent
+                            ? null
+                            : TextButton(
+                                onPressed: () => controller.revokeDevice(d.id),
+                                child: Text(
+                                  'Revoke',
+                                  style: TextStyle(color: c.danger),
+                                ),
+                              ),
+                      ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.arcana;
@@ -406,15 +579,47 @@ class SettingsScreen extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 24),
-                          const ArcanaSectionEyebrow('UPCOMING'),
+                          const ArcanaSectionEyebrow('CLOUD SYNC'),
                           const SizedBox(height: 12),
-                          const VaultItemRow(
+                          VaultItemRow(
                             icon: Icons.cloud_sync_outlined,
-                            title: 'Zero-knowledge sync',
-                            subtitle:
-                                'Cloudflare Workers + D1 activates in Phase 4',
+                            title: controller.isCloudLinked
+                                ? 'Sync now'
+                                : 'Connect Cloudflare sync',
+                            subtitle: controller.isCloudLinked
+                                ? controller.syncStatusLabel
+                                : 'End-to-end encrypted macOS ↔ Android sync',
+                            onTap: controller.isBusy
+                                ? null
+                                : () {
+                                    if (controller.isCloudLinked) {
+                                      controller.syncNow();
+                                    } else {
+                                      _showLinkCloudDialog(context);
+                                    }
+                                  },
                           ),
                           const SizedBox(height: 10),
+                          VaultItemRow(
+                            icon: Icons.dns_outlined,
+                            title: 'Sync server URL',
+                            subtitle: controller.cloudBaseUrl,
+                            onTap: () => _showWorkerUrlDialog(context),
+                          ),
+                          if (controller.isCloudLinked) ...[
+                            const SizedBox(height: 10),
+                            VaultItemRow(
+                              icon: Icons.devices_outlined,
+                              title: 'Connected devices',
+                              subtitle: controller.connectedDevices.isEmpty
+                                  ? 'Manage active macOS & Android sessions'
+                                  : '${controller.connectedDevices.length} active devices',
+                              onTap: () => _showDevicesSheet(context),
+                            ),
+                          ],
+                          const SizedBox(height: 24),
+                          const ArcanaSectionEyebrow('UPCOMING'),
+                          const SizedBox(height: 12),
                           const VaultItemRow(
                             icon: Icons.auto_fix_high_outlined,
                             title: 'OS Autofill',

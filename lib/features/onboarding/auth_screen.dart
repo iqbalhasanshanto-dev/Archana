@@ -27,12 +27,15 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _serverUrlController = TextEditingController();
   bool _didAutoPromptBiometrics = false;
+  bool _showServerField = false;
 
   @override
   void initState() {
     super.initState();
     _emailController.text = widget.controller.userEmail;
+    _serverUrlController.text = widget.controller.cloudBaseUrl;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _didAutoPromptBiometrics) return;
       final c = widget.controller;
@@ -51,6 +54,7 @@ class _AuthScreenState extends State<AuthScreen> {
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _serverUrlController.dispose();
     super.dispose();
   }
 
@@ -58,7 +62,13 @@ class _AuthScreenState extends State<AuthScreen> {
     final password = _passwordController.text;
     if (password.isEmpty) return;
     if (!widget.controller.hasExistingVault) {
-      widget.onCreateAccount();
+      final email = _emailController.text.trim();
+      if (email.isEmpty) return;
+      await widget.controller.signInExistingCloudVault(
+        email: email,
+        masterPassword: password,
+        baseUrl: _serverUrlController.text.trim(),
+      );
       return;
     }
     await widget.controller.unlockWithPassword(password);
@@ -212,23 +222,54 @@ class _AuthScreenState extends State<AuthScreen> {
                                 errorText: err,
                                 onSubmitted: (_) => _unlock(),
                               ),
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton(
-                                  onPressed:
-                                      hasVault ? _showRecoveryDialog : null,
-                                  child: Text(
-                                    'Forgot password?',
-                                    style: ArcanaTextStyles.bodySmall(
-                                      hasVault ? c.accentText : c.textMuted,
+                              if (!hasVault) ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton(
+                                    onPressed: () => setState(
+                                      () =>
+                                          _showServerField = !_showServerField,
+                                    ),
+                                    child: Text(
+                                      _showServerField
+                                          ? 'Hide sync server URL'
+                                          : 'Custom sync server URL',
+                                      style: ArcanaTextStyles.caption(
+                                        c.accentText,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
+                                if (_showServerField) ...[
+                                  ArcanaTextField(
+                                    controller: _serverUrlController,
+                                    label: 'Cloudflare Worker URL',
+                                    hintText: 'https://arcana-sync.workers.dev',
+                                    keyboardType: TextInputType.url,
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                              ] else ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed: _showRecoveryDialog,
+                                    child: Text(
+                                      'Forgot password?',
+                                      style: ArcanaTextStyles.bodySmall(
+                                        c.accentText,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 10),
                               ArcanaPrimaryButton(
-                                label: 'Unlock vault  →',
+                                label: hasVault
+                                    ? 'Unlock vault  →'
+                                    : 'Sign in & sync vault  →',
                                 isLoading: widget.controller.isBusy,
                                 onPressed: _unlock,
                               ),

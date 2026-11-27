@@ -185,11 +185,23 @@ class OverviewScreen extends StatelessWidget {
         const SizedBox(height: 12),
         Row(
           children: [
-            Icon(Icons.check_rounded, size: 15, color: c.textSecondary),
+            Icon(
+              switch (controller.syncState) {
+                VaultSyncState.syncing => Icons.sync_rounded,
+                VaultSyncState.offline => Icons.cloud_off_outlined,
+                VaultSyncState.error => Icons.error_outline_rounded,
+                VaultSyncState.synced || VaultSyncState.idle =>
+                  Icons.check_rounded,
+              },
+              size: 15,
+              color: controller.syncState == VaultSyncState.error
+                  ? c.warning
+                  : c.textSecondary,
+            ),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'Encrypted locally · Cloud sync in Phase 4',
+                controller.syncStatusLabel,
                 style: ArcanaTextStyles.caption(c.textSecondary),
                 overflow: TextOverflow.ellipsis,
               ),
