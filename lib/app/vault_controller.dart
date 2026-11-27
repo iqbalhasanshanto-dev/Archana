@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,6 +12,11 @@ import '../core/crypto/aead_cipher.dart';
 import '../core/crypto/argon2id_kdf.dart';
 import '../core/crypto/key_hierarchy.dart';
 import '../core/crypto/password_gen.dart';
+import '../core/platform/auto_lock_manager.dart';
+import '../core/platform/biometric_channel.dart';
+import '../core/platform/clipboard_guard.dart';
+import '../core/platform/screen_guard.dart';
+import '../core/platform/secure_storage.dart';
 import '../core/storage/sqlcipher_db.dart';
 import '../core/storage/vault_models.dart';
 
@@ -137,13 +143,70 @@ final class VaultBootstrapEnvelope {
       };
 }
 
+/// Non-sensitive local security preferences persisted in `vault_prefs.json`.
+///
+/// Never contains secrets, keys, passwords, or hashes.
+final class VaultSecurityPreferences {
+  const VaultSecurityPreferences({
+    this.biometricsEnabled = false,
+    this.autoLockTimeout = AutoLockTimeout.fiveMinutes,
+    this.clipboardClearSeconds = 30,
+    this.screenProtectionEnabled = true,
+  });
+
+  factory VaultSecurityPreferences.fromJson(Map<String, dynamic> json) {
+    return VaultSecurityPreferences(
+      biometricsEnabled: json['biometricsEnabled'] as bool? ?? false,
+      autoLockTimeout: AutoLockTimeout.fromStorageKey(
+        json['autoLockTimeout'] as String?,
+      ),
+      clipboardClearSeconds:
+          (json['clipboardClearSeconds'] as num?)?.toInt() ?? 30,
+      screenProtectionEnabled:
+          json['screenProtectionEnabled'] as bool? ?? true,
+    );
+  }
+
+  final bool biometricsEnabled;
+  final AutoLockTimeout autoLockTimeout;
+  final int clipboardClearSeconds;
+  final bool screenProtectionEnabled;
+
+  VaultSecurityPreferences copyWith({
+    bool? biometricsEnabled,
+    AutoLockTimeout? autoLockTimeout,
+    int? clipboardClearSeconds,
+    bool? screenProtectionEnabled,
+  }) {
+    return VaultSecurityPreferences(
+      biometricsEnabled: biometricsEnabled ?? this.biometricsEnabled,
+      autoLockTimeout: autoLockTimeout ?? this.autoLockTimeout,
+      clipboardClearSeconds:
+          clipboardClearSeconds ?? this.clipboardClearSeconds,
+      screenProtectionEnabled:
+          screenProtectionEnabled ?? this.screenProtectionEnabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'autoLockTimeout': autoLockTimeout.name,
+        'biometricsEnabled': biometricsEnabled,
+        'clipboardClearSeconds': clipboardClearSeconds,
+        'screenProtectionEnabled': screenProtectionEnabled,
+      };
+}
+
 /// Application state controller coordinating Phase 1 cryptography, SQLCipher
-/// storage, and Phase 2 Flutter UI flows.
+/// storage, Phase 2 Flutter UI flows, and Phase 3 platform security hardening.
 final class VaultController extends ChangeNotifier {
   VaultController({
     Argon2idParams kdfParams = Argon2idParams.production,
     Future<String> Function()? storageDirProvider,
     Uuid? uuid,
+    SecureStorage? secureStorage,
+    ClipboardGuard? clipboardGuard,
+    ScreenGuard? screenGuard,
+    bool autoPromptBiometrics = true,
   }) : this._(
           kdfParams,
           storageDirProvider ?? _defaultStorageDir,
@@ -151,6 +214,11 @@ final class VaultController extends ChangeNotifier {
           Argon2idKdf(),
           AeadCipher(),
           PasswordGenerator(),
+          secureStorage ?? SecureStorage(),
+          clipboardGuard ?? ClipboardGuard(),
+          clipboardGuard == null,
+          screenGuard ?? ScreenGuard(),
+          autoPromptBiometrics,
         );
 
   VaultController._(
@@ -160,15 +228,30 @@ final class VaultController extends ChangeNotifier {
     this._kdf,
     this._cipher,
     this.passwordGenerator,
+    this._secureStorage,
+    this.clipboardGuard,
+    this._ownsClipboardGuard,
+    this.screenGuard,
+    this.autoPromptBiometrics,
   ) {
     _keyHierarchy = KeyHierarchy(kdf: _kdf, cipher: _cipher);
   }
 
   /// Fast test configuration so widget tests run Argon2id in milliseconds.
-  factory VaultController.forTesting({required String storageDirPath}) {
+  factory VaultController.forTesting({
+    required String storageDirPath,
+    SecureStorage? secureStorage,
+    ClipboardGuard? clipboardGuard,
+    ScreenGuard? screenGuard,
+    bool autoPromptBiometrics = false,
+  }) {
     return VaultController(
       kdfParams: Argon2idParams.fastForTest,
       storageDirProvider: () async => storageDirPath,
+      secureStorage: secureStorage,
+      clipboardGuard: clipboardGuard,
+      screenGuard: screenGuard,
+      autoPromptBiometrics: autoPromptBiometrics,
     );
   }
 
@@ -179,9 +262,18 @@ final class VaultController extends ChangeNotifier {
   final AeadCipher _cipher;
   late final KeyHierarchy _keyHierarchy;
   final PasswordGenerator passwordGenerator;
+  final SecureStorage _secureStorage;
+  final ClipboardGuard clipboardGuard;
+  final bool _ownsClipboardGuard;
+  final ScreenGuard screenGuard;
+  final bool autoPromptBiometrics;
 
   VaultDatabase? _db;
   VaultBootstrapEnvelope? _envelope;
+  VaultSecurityPreferences _securityPrefs = const VaultSecurityPreferences();
+  bool _initialized = false;
+  bool _biometricsAvailable = false;
+  BiometricType _biometricType = BiometricType.none;
 
   VaultAuthStage _stage = VaultAuthStage.splash;
   ArcanaTab _currentTab = ArcanaTab.overview;
@@ -203,6 +295,13 @@ final class VaultController extends ChangeNotifier {
   String get userFullName => _envelope?.fullName ?? 'Adam James';
   String get userEmail => _envelope?.email ?? '';
 
+  bool get biometricsAvailable => _biometricsAvailable;
+  BiometricType get biometricType => _biometricType;
+  bool get biometricsEnabled => _securityPrefs.biometricsEnabled;
+  AutoLockTimeout get autoLockTimeout => _securityPrefs.autoLockTimeout;
+  int get clipboardClearSeconds => _securityPrefs.clipboardClearSeconds;
+  bool get screenProtectionEnabled => _securityPrefs.screenProtectionEnabled;
+
   List<Folder> get folders => List.unmodifiable(_folders);
   List<VaultItem> get items => List.unmodifiable(_items);
   List<ActivityEntry> get activities => List.unmodifiable(_activities);
@@ -220,26 +319,69 @@ final class VaultController extends ChangeNotifier {
     return File(p.join(dir, 'vault_meta.json'));
   }
 
+  Future<File> _prefsFile() async {
+    final dir = await _storageDirProvider();
+    return File(p.join(dir, 'vault_prefs.json'));
+  }
+
   Future<String> _dbPath() async {
     final dir = await _storageDirProvider();
     return p.join(dir, 'arcana_vault.db');
   }
 
+  Future<void> _loadPreferences() async {
+    final file = await _prefsFile();
+    if (!file.existsSync()) return;
+    try {
+      final raw = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      _securityPrefs = VaultSecurityPreferences.fromJson(raw);
+    } catch (_) {
+      _securityPrefs = const VaultSecurityPreferences();
+    }
+  }
+
+  Future<void> _savePreferences() async {
+    final file = await _prefsFile();
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode(_securityPrefs.toJson()));
+  }
+
+  /// Refreshes native biometric hardware availability and modality.
+  Future<void> refreshBiometricAvailability() async {
+    _biometricsAvailable = await _secureStorage.isBiometricAvailable();
+    _biometricType = _biometricsAvailable
+        ? await _secureStorage.getBiometricType()
+        : BiometricType.none;
+    notifyListeners();
+  }
+
   /// Checks whether a local vault already exists and advances from Splash.
   Future<void> initialize({bool skipSplashDelay = false}) async {
+    if (_initialized) {
+      unawaited(refreshBiometricAvailability());
+      return;
+    }
+    _initialized = true;
     if (!skipSplashDelay) {
       await Future<void>.delayed(const Duration(milliseconds: 900));
     }
+    await _loadPreferences();
+
     final file = await _envelopeFile();
     if (file.existsSync()) {
       final raw = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
       _envelope = VaultBootstrapEnvelope.fromJson(raw);
-      _stage = VaultAuthStage.auth;
+      if (_db == null || !_db!.isUnlocked) {
+        _stage = VaultAuthStage.auth;
+      }
     } else {
       _envelope = null;
       _stage = VaultAuthStage.onboarding;
     }
     notifyListeners();
+
+    await screenGuard.setProtected(_securityPrefs.screenProtectionEnabled);
+    await refreshBiometricAvailability();
   }
 
   void setStage(VaultAuthStage next) {
@@ -589,6 +731,179 @@ final class VaultController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
+  // Biometrics & Platform Hardening (Phase 3)
+  // ---------------------------------------------------------------------------
+
+  /// Wraps and stores the unlocked `VaultKey` inside hardware-backed
+  /// biometric storage (Keychain + Touch ID on macOS; AndroidKeyStore +
+  /// BiometricPrompt on Android). Never stores the Master Password.
+  Future<bool> enableBiometricUnlock() async {
+    final db = _db;
+    if (db == null || !db.isUnlocked) {
+      _lastError = 'Unlock your vault before enabling biometrics.';
+      notifyListeners();
+      return false;
+    }
+
+    _isBusy = true;
+    _lastError = null;
+    notifyListeners();
+    try {
+      await refreshBiometricAvailability();
+      if (!_biometricsAvailable) {
+        _lastError = 'Biometric hardware is not configured on this device.';
+        return false;
+      }
+      await db.runWithVaultKey(
+        (vaultKey) => _secureStorage.saveBiometricVaultKey(
+          vaultKey,
+          localizedReason:
+              'Enable ${_biometricType.displayName} unlock for Arcana',
+        ),
+      );
+      _securityPrefs = _securityPrefs.copyWith(biometricsEnabled: true);
+      await _savePreferences();
+
+      db.logActivity(
+        ActivityEntry(
+          id: _uuid.v4(),
+          title: _biometricType.displayName,
+          action: 'Biometric unlock enabled',
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      _reloadDecryptedState();
+      return true;
+    } on PlatformSecurityException catch (e) {
+      _lastError = e.isUserCancelled ? null : e.message;
+      return false;
+    } finally {
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Disables biometric unlock and purges any wrapped `VaultKey` from
+  /// native Keychain / AndroidKeyStore.
+  Future<void> disableBiometricUnlock() async {
+    _securityPrefs = _securityPrefs.copyWith(biometricsEnabled: false);
+    await _savePreferences();
+    try {
+      await _secureStorage.clearBiometricVaultKey();
+    } on PlatformSecurityException catch (e) {
+      _lastError = e.message;
+    }
+
+    final db = _db;
+    if (db != null && db.isUnlocked) {
+      db.logActivity(
+        ActivityEntry(
+          id: _uuid.v4(),
+          title: 'Security',
+          action: 'Biometric unlock disabled',
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      _reloadDecryptedState();
+    }
+    notifyListeners();
+  }
+
+  /// Prompts native biometrics, unwraps the stored `VaultKey`, and unlocks the
+  /// SQLCipher database.
+  Future<bool> unlockWithBiometrics() async {
+    final env = _envelope;
+    if (env == null || !_securityPrefs.biometricsEnabled) {
+      return false;
+    }
+
+    _isBusy = true;
+    _lastError = null;
+    notifyListeners();
+
+    try {
+      final vaultKey = await _secureStorage.readBiometricVaultKey(
+        localizedReason: 'Unlock your Arcana vault',
+      );
+      try {
+        final db = VaultDatabase(
+          dbPath: await _dbPath(),
+          cipher: _cipher,
+          keyHierarchy: _keyHierarchy,
+        );
+        await db.unlock(vaultKey);
+        db.logActivity(
+          ActivityEntry(
+            id: _uuid.v4(),
+            title: _biometricType.displayName,
+            action: 'Vault unlocked with biometrics',
+            createdAt: DateTime.now().toUtc(),
+          ),
+        );
+        _db = db;
+        _reloadDecryptedState();
+        if (_notifications.isEmpty) {
+          _seedInitialNotifications();
+        }
+        _stage = VaultAuthStage.unlocked;
+        await screenGuard.setProtected(_securityPrefs.screenProtectionEnabled);
+        return true;
+      } finally {
+        vaultKey.wipe();
+      }
+    } on PlatformSecurityException catch (e) {
+      if (e.code == 'KEY_NOT_FOUND' || e.code == 'BIOMETRIC_INVALIDATED') {
+        _securityPrefs = _securityPrefs.copyWith(biometricsEnabled: false);
+        await _savePreferences();
+      }
+      _lastError = e.isUserCancelled ? null : e.message;
+      return false;
+    } catch (e) {
+      _lastError = 'Unable to unlock with biometrics: $e';
+      return false;
+    } finally {
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setAutoLockTimeout(AutoLockTimeout timeout) async {
+    _securityPrefs = _securityPrefs.copyWith(autoLockTimeout: timeout);
+    await _savePreferences();
+    notifyListeners();
+  }
+
+  Future<void> setClipboardClearSeconds(int seconds) async {
+    _securityPrefs = _securityPrefs.copyWith(clipboardClearSeconds: seconds);
+    await _savePreferences();
+    notifyListeners();
+  }
+
+  Future<void> setScreenProtectionEnabled(bool enabled) async {
+    _securityPrefs = _securityPrefs.copyWith(screenProtectionEnabled: enabled);
+    await _savePreferences();
+    await screenGuard.setProtected(enabled);
+    notifyListeners();
+  }
+
+  /// Copies a sensitive secret via [ClipboardGuard] (OS sensitive/concealed
+  /// flags + timed auto-clear) and optionally records a vault copy event.
+  Future<void> copySecret({
+    required String label,
+    required String secret,
+    VaultItem? item,
+  }) async {
+    await clipboardGuard.copySecret(
+      label: label,
+      secret: secret,
+      ttlSeconds: _securityPrefs.clipboardClearSeconds,
+    );
+    if (item != null) {
+      recordCopyEvent(item, label);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Vault CRUD
   // ---------------------------------------------------------------------------
 
@@ -784,6 +1099,9 @@ final class VaultController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_ownsClipboardGuard) {
+      clipboardGuard.dispose();
+    }
     _db?.lock();
     super.dispose();
   }

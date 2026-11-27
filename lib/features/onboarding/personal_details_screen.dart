@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app/theme/arcana_tokens.dart';
 import '../../app/theme/responsive.dart';
@@ -87,6 +86,11 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen> {
         recoveryKey: _generatedRecoveryKey!,
         confirmed: _confirmedBackup,
         onToggleConfirmed: (v) => setState(() => _confirmedBackup = v),
+        onCopyRecoveryKey: () => widget.controller.copySecret(
+          label: 'Recovery key',
+          secret: _generatedRecoveryKey!,
+        ),
+        clipboardClearSeconds: widget.controller.clipboardClearSeconds,
         onContinue: widget.onCompleted,
       );
     }
@@ -216,12 +220,16 @@ class _RecoveryKeyBackupView extends StatelessWidget {
     required this.recoveryKey,
     required this.confirmed,
     required this.onToggleConfirmed,
+    required this.onCopyRecoveryKey,
+    required this.clipboardClearSeconds,
     required this.onContinue,
   });
 
   final String recoveryKey;
   final bool confirmed;
   final ValueChanged<bool> onToggleConfirmed;
+  final Future<void> Function() onCopyRecoveryKey;
+  final int clipboardClearSeconds;
   final VoidCallback onContinue;
 
   @override
@@ -276,11 +284,14 @@ class _RecoveryKeyBackupView extends StatelessWidget {
                         ArcanaSecondaryButton(
                           label: 'Copy recovery key',
                           height: 44,
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: recoveryKey));
+                          onPressed: () async {
+                            await onCopyRecoveryKey();
+                            if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Recovery key copied.'),
+                              SnackBar(
+                                content: Text(
+                                  'Recovery key copied · auto-clears in ${clipboardClearSeconds}s',
+                                ),
                               ),
                             );
                           },

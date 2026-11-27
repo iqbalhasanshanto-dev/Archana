@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app/theme/arcana_tokens.dart';
 import '../../app/theme/responsive.dart';
 import '../../core/crypto/password_gen.dart';
+import '../../core/platform/clipboard_guard.dart';
 import '../../shared/widgets/arcana_buttons.dart';
 import '../../shared/widgets/arcana_cards.dart';
 import '../../shared/widgets/arcana_header.dart';
@@ -15,11 +15,15 @@ class GeneratorScreen extends StatefulWidget {
     required this.generator,
     this.selectionMode = false,
     this.onOpenSettings,
+    this.clipboardGuard,
+    this.clipboardClearSeconds = 30,
   });
 
   final PasswordGenerator generator;
   final bool selectionMode;
   final VoidCallback? onOpenSettings;
+  final ClipboardGuard? clipboardGuard;
+  final int clipboardClearSeconds;
 
   @override
   State<GeneratorScreen> createState() => _GeneratorScreenState();
@@ -38,11 +42,21 @@ class _GeneratorScreenState extends State<GeneratorScreen> {
   bool _includeWordDigit = true;
 
   late String _current;
+  ClipboardGuard? _localGuard;
+
+  ClipboardGuard get _effectiveGuard =>
+      widget.clipboardGuard ?? (_localGuard ??= ClipboardGuard());
 
   @override
   void initState() {
     super.initState();
     _regenerate();
+  }
+
+  @override
+  void dispose() {
+    _localGuard?.dispose();
+    super.dispose();
   }
 
   void _regenerate() {
@@ -71,10 +85,19 @@ class _GeneratorScreenState extends State<GeneratorScreen> {
     }
   }
 
-  void _copyCurrent() {
-    Clipboard.setData(ClipboardData(text: _current));
+  Future<void> _copyCurrent() async {
+    await _effectiveGuard.copySecret(
+      label: _passphraseMode ? 'Passphrase' : 'Generated password',
+      secret: _current,
+      ttlSeconds: widget.clipboardClearSeconds,
+    );
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Generated password copied to clipboard.')),
+      SnackBar(
+        content: Text(
+          'Copied securely · auto-clears in ${widget.clipboardClearSeconds}s',
+        ),
+      ),
     );
   }
 

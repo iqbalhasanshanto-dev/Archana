@@ -9,6 +9,10 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    ArcanaSecurityPlugin.register(
+      with: flutterViewController.registrar(forPlugin: "ArcanaSecurityPlugin"),
+      window: self
+    )
 
     super.awakeFromNib()
   }

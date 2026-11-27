@@ -214,6 +214,8 @@ class _ArcanaShellState extends State<ArcanaShell> {
           ArcanaTab.generator => GeneratorScreen(
               generator: widget.controller.passwordGenerator,
               onOpenSettings: _openSettings,
+              clipboardGuard: widget.controller.clipboardGuard,
+              clipboardClearSeconds: widget.controller.clipboardClearSeconds,
             ),
         };
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme/arcana_tokens.dart';
 import '../../app/theme/responsive.dart';
 import '../../app/vault_controller.dart';
+import '../../core/platform/auto_lock_manager.dart';
 import '../../shared/widgets/arcana_buttons.dart';
 import '../../shared/widgets/arcana_cards.dart';
 import '../../shared/widgets/arcana_header.dart';
@@ -145,6 +146,113 @@ class SettingsScreen extends StatelessWidget {
     confirmCtrl.dispose();
   }
 
+  Future<void> _showAutoLockPicker(BuildContext context) async {
+    final c = context.arcana;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(ArcanaRadii.sheet)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Auto-lock timer',
+                style: ArcanaTextStyles.headerTitle(c.textPrimary),
+              ),
+              const SizedBox(height: 12),
+              for (final option in AutoLockTimeout.values)
+                ListTile(
+                  title: Text(
+                    option.label,
+                    style: ArcanaTextStyles.bodyMedium(c.textPrimary),
+                  ),
+                  trailing: controller.autoLockTimeout == option
+                      ? Icon(Icons.check_rounded, color: c.accentText)
+                      : null,
+                  onTap: () async {
+                    await controller.setAutoLockTimeout(option);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showClipboardTimerPicker(BuildContext context) async {
+    final c = context.arcana;
+    const options = <int>[15, 30, 60, 120];
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(ArcanaRadii.sheet)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Clipboard auto-clear',
+                style: ArcanaTextStyles.headerTitle(c.textPrimary),
+              ),
+              const SizedBox(height: 12),
+              for (final seconds in options)
+                ListTile(
+                  title: Text(
+                    'After $seconds seconds',
+                    style: ArcanaTextStyles.bodyMedium(c.textPrimary),
+                  ),
+                  trailing: controller.clipboardClearSeconds == seconds
+                      ? Icon(Icons.check_rounded, color: c.accentText)
+                      : null,
+                  onTap: () async {
+                    await controller.setClipboardClearSeconds(seconds);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleBiometrics(BuildContext context, bool enable) async {
+    if (!enable) {
+      await controller.disableBiometricUnlock();
+      return;
+    }
+    final ok = await controller.enableBiometricUnlock();
+    if (!context.mounted) return;
+    if (!ok && controller.lastError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(controller.lastError!)),
+      );
+    } else if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${controller.biometricType.displayName} unlock enabled.',
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.arcana;
@@ -240,21 +348,66 @@ class SettingsScreen extends StatelessWidget {
                             onTap: onOpenActivity,
                           ),
                           const SizedBox(height: 24),
-                          const ArcanaSectionEyebrow('PLATFORM & SYNC (UPCOMING)'),
+                          const ArcanaSectionEyebrow('SECURITY'),
                           const SizedBox(height: 12),
-                          const VaultItemRow(
+                          VaultItemRow(
                             icon: Icons.fingerprint_rounded,
-                            title: 'Biometric unlock',
-                            subtitle:
-                                'Touch ID / BiometricPrompt activates in Phase 3',
+                            title: controller.biometricsAvailable
+                                ? '${controller.biometricType.displayName} unlock'
+                                : 'Biometric unlock',
+                            subtitle: !controller.biometricsAvailable
+                                ? 'Unavailable on this device'
+                                : controller.biometricsEnabled
+                                    ? 'Enabled · Hardware-wrapped Vault Key'
+                                    : 'Tap to wrap Vault Key with biometrics',
+                            trailing: ArcanaSwitch(
+                              value: controller.biometricsEnabled,
+                              onChanged: controller.biometricsAvailable &&
+                                      !controller.isBusy
+                                  ? (v) => _toggleBiometrics(context, v)
+                                  : (_) {},
+                            ),
+                            onTap: controller.biometricsAvailable &&
+                                    !controller.isBusy
+                                ? () => _toggleBiometrics(
+                                      context,
+                                      !controller.biometricsEnabled,
+                                    )
+                                : null,
                           ),
                           const SizedBox(height: 10),
-                          const VaultItemRow(
+                          VaultItemRow(
                             icon: Icons.timer_outlined,
-                            title: 'Auto-lock & clipboard wipe',
-                            subtitle: 'Hardened OS timers activate in Phase 3',
+                            title: 'Auto-lock timeout',
+                            subtitle: controller.autoLockTimeout.label,
+                            onTap: () => _showAutoLockPicker(context),
                           ),
                           const SizedBox(height: 10),
+                          VaultItemRow(
+                            icon: Icons.content_paste_off_outlined,
+                            title: 'Clipboard auto-clear',
+                            subtitle:
+                                'Clear copied secrets after ${controller.clipboardClearSeconds}s',
+                            onTap: () => _showClipboardTimerPicker(context),
+                          ),
+                          const SizedBox(height: 10),
+                          VaultItemRow(
+                            icon: Icons.visibility_off_outlined,
+                            title: 'Screen capture protection',
+                            subtitle: controller.screenProtectionEnabled
+                                ? 'Protected (FLAG_SECURE / private window)'
+                                : 'Screenshots & app previews allowed',
+                            trailing: ArcanaSwitch(
+                              value: controller.screenProtectionEnabled,
+                              onChanged: controller.setScreenProtectionEnabled,
+                            ),
+                            onTap: () => controller.setScreenProtectionEnabled(
+                              !controller.screenProtectionEnabled,
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          const ArcanaSectionEyebrow('UPCOMING'),
+                          const SizedBox(height: 12),
                           const VaultItemRow(
                             icon: Icons.cloud_sync_outlined,
                             title: 'Zero-knowledge sync',

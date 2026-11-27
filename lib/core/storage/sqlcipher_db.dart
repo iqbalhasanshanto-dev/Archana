@@ -93,6 +93,23 @@ final class VaultDatabase {
     }
   }
 
+  /// Executes [action] with a short-lived clone of the unlocked `VaultKey` and
+  /// guarantees the temporary key buffer is wiped before returning.
+  Future<T> runWithVaultKey<T>(
+    Future<T> Function(SecureBuffer vaultKey) action,
+  ) async {
+    final vk = _vaultKey;
+    if (!isUnlocked || vk == null || vk.isWiped) {
+      throw StateError('Vault is locked.');
+    }
+    final copy = vk.clone();
+    try {
+      return await action(copy);
+    } finally {
+      copy.wipe();
+    }
+  }
+
   /// Closes the SQLCipher database handle and zeroizes all in-memory keys.
   void lock() {
     _db?.close();

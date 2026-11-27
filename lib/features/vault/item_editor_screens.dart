@@ -175,6 +175,8 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
             child: GeneratorScreen(
               generator: widget.controller.passwordGenerator,
               selectionMode: true,
+              clipboardGuard: widget.controller.clipboardGuard,
+              clipboardClearSeconds: widget.controller.clipboardClearSeconds,
             ),
           ),
         ),

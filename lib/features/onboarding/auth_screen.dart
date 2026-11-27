@@ -27,11 +27,24 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  bool _didAutoPromptBiometrics = false;
 
   @override
   void initState() {
     super.initState();
     _emailController.text = widget.controller.userEmail;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _didAutoPromptBiometrics) return;
+      final c = widget.controller;
+      if (c.autoPromptBiometrics &&
+          c.hasExistingVault &&
+          c.biometricsEnabled &&
+          c.biometricsAvailable &&
+          !c.isBusy) {
+        _didAutoPromptBiometrics = true;
+        _unlockWithBiometrics();
+      }
+    });
   }
 
   @override
@@ -49,6 +62,10 @@ class _AuthScreenState extends State<AuthScreen> {
       return;
     }
     await widget.controller.unlockWithPassword(password);
+  }
+
+  Future<void> _unlockWithBiometrics() async {
+    await widget.controller.unlockWithBiometrics();
   }
 
   Future<void> _showRecoveryDialog() async {
@@ -216,9 +233,24 @@ class _AuthScreenState extends State<AuthScreen> {
                                 onPressed: _unlock,
                               ),
                               const SizedBox(height: 12),
-                              const ArcanaSecondaryButton(
-                                label: 'Biometric unlock (Phase 3)',
-                                onPressed: null,
+                              ArcanaSecondaryButton(
+                                label: switch ((
+                                  hasVault,
+                                  widget.controller.biometricsAvailable,
+                                  widget.controller.biometricsEnabled,
+                                )) {
+                                  (true, true, true) =>
+                                    'Unlock with ${widget.controller.biometricType.displayName}',
+                                  (true, true, false) =>
+                                    'Enable ${widget.controller.biometricType.displayName} in Settings',
+                                  _ => 'Biometric unlock unavailable',
+                                },
+                                onPressed: (hasVault &&
+                                        widget.controller.biometricsAvailable &&
+                                        widget.controller.biometricsEnabled &&
+                                        !widget.controller.isBusy)
+                                    ? _unlockWithBiometrics
+                                    : null,
                               ),
                               const SizedBox(height: 14),
                               Center(

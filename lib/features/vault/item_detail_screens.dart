@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app/theme/arcana_tokens.dart';
 import '../../app/theme/responsive.dart';
@@ -34,11 +33,20 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   bool _revealCardNumber = false;
   bool _revealCvv = false;
 
-  void _copy(String label, String value) {
-    Clipboard.setData(ClipboardData(text: value));
-    widget.controller.recordCopyEvent(widget.item, label);
+  Future<void> _copy(String label, String value) async {
+    await widget.controller.copySecret(
+      label: label,
+      secret: value,
+      item: widget.item,
+    );
+    if (!mounted) return;
+    final ttl = widget.controller.clipboardClearSeconds;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$label copied to clipboard.')),
+      SnackBar(
+        content: Text(
+          '$label copied · auto-clears in ${ttl}s',
+        ),
+      ),
     );
   }
 
@@ -116,6 +124,61 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
                 children: [
+                  ListenableBuilder(
+                    listenable: widget.controller.clipboardGuard,
+                    builder: (context, _) {
+                      final status = widget.controller.clipboardGuard.status;
+                      if (status == null) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.surfaceMuted,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.timer_outlined,
+                                size: 15,
+                                color: c.accentText,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '${status.label} copied · clears in ${status.remainingSeconds}s',
+                                  style: ArcanaTextStyles.caption(c.accentText),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => widget.controller.clipboardGuard
+                                    .clearIfUnchanged(),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(
+                                  'Clear',
+                                  style:
+                                      ArcanaTextStyles.caption(c.textPrimary),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                   ...switch (widget.item) {
                     final LoginItem login =>
                       _buildLoginDetails(c, login, folderName),
