@@ -16,6 +16,7 @@ import '../core/network/api_client.dart';
 import '../core/network/hibp_client.dart';
 import '../core/network/sync_engine.dart';
 import '../core/platform/auto_lock_manager.dart';
+import '../core/platform/autofill_bridge.dart';
 import '../core/platform/biometric_channel.dart';
 import '../core/platform/clipboard_guard.dart';
 import '../core/platform/screen_guard.dart';
@@ -171,6 +172,7 @@ final class VaultSecurityPreferences {
     this.autoLockTimeout = AutoLockTimeout.fiveMinutes,
     this.clipboardClearSeconds = 30,
     this.screenProtectionEnabled = true,
+    this.autofillEnabled = false,
     this.cloudBaseUrl = SyncApiClient.defaultBaseUrl,
     this.cloudDeviceId,
   });
@@ -185,6 +187,7 @@ final class VaultSecurityPreferences {
           (json['clipboardClearSeconds'] as num?)?.toInt() ?? 30,
       screenProtectionEnabled:
           json['screenProtectionEnabled'] as bool? ?? true,
+      autofillEnabled: json['autofillEnabled'] as bool? ?? false,
       cloudBaseUrl:
           (json['cloudBaseUrl'] as String?) ?? SyncApiClient.defaultBaseUrl,
       cloudDeviceId: json['cloudDeviceId'] as String?,
@@ -195,6 +198,7 @@ final class VaultSecurityPreferences {
   final AutoLockTimeout autoLockTimeout;
   final int clipboardClearSeconds;
   final bool screenProtectionEnabled;
+  final bool autofillEnabled;
   final String cloudBaseUrl;
   final String? cloudDeviceId;
 
@@ -203,6 +207,7 @@ final class VaultSecurityPreferences {
     AutoLockTimeout? autoLockTimeout,
     int? clipboardClearSeconds,
     bool? screenProtectionEnabled,
+    bool? autofillEnabled,
     String? cloudBaseUrl,
     String? cloudDeviceId,
   }) {
@@ -213,6 +218,7 @@ final class VaultSecurityPreferences {
           clipboardClearSeconds ?? this.clipboardClearSeconds,
       screenProtectionEnabled:
           screenProtectionEnabled ?? this.screenProtectionEnabled,
+      autofillEnabled: autofillEnabled ?? this.autofillEnabled,
       cloudBaseUrl: cloudBaseUrl ?? this.cloudBaseUrl,
       cloudDeviceId: cloudDeviceId ?? this.cloudDeviceId,
     );
@@ -220,6 +226,7 @@ final class VaultSecurityPreferences {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'autoLockTimeout': autoLockTimeout.name,
+        'autofillEnabled': autofillEnabled,
         'biometricsEnabled': biometricsEnabled,
         'clipboardClearSeconds': clipboardClearSeconds,
         'cloudBaseUrl': cloudBaseUrl,
@@ -243,6 +250,7 @@ final class VaultController extends ChangeNotifier {
     SyncEngine? syncEngine,
     HibpClient? hibpClient,
     VaultPortability? portability,
+    AutofillBridge? autofillBridge,
     bool autoPromptBiometrics = true,
   }) : this._(
           kdfParams,
@@ -261,6 +269,7 @@ final class VaultController extends ChangeNotifier {
           hibpClient ?? HibpClient(),
           hibpClient == null,
           portability ?? VaultPortability(kdfParams: kdfParams),
+          autofillBridge ?? AutofillBridge(),
           autoPromptBiometrics,
         );
 
@@ -281,6 +290,7 @@ final class VaultController extends ChangeNotifier {
     this._hibpClient,
     this._ownsHibpClient,
     this._portability,
+    this._autofillBridge,
     this.autoPromptBiometrics,
   ) {
     _keyHierarchy = KeyHierarchy(kdf: _kdf, cipher: _cipher);
@@ -297,6 +307,7 @@ final class VaultController extends ChangeNotifier {
     SyncEngine? syncEngine,
     HibpClient? hibpClient,
     VaultPortability? portability,
+    AutofillBridge? autofillBridge,
     bool autoPromptBiometrics = false,
   }) {
     return VaultController(
@@ -310,6 +321,7 @@ final class VaultController extends ChangeNotifier {
       hibpClient: hibpClient,
       portability:
           portability ?? VaultPortability(kdfParams: Argon2idParams.fastForTest),
+      autofillBridge: autofillBridge,
       autoPromptBiometrics: autoPromptBiometrics,
     );
   }
@@ -331,7 +343,10 @@ final class VaultController extends ChangeNotifier {
   final HibpClient _hibpClient;
   final bool _ownsHibpClient;
   final VaultPortability _portability;
+  final AutofillBridge _autofillBridge;
   final bool autoPromptBiometrics;
+
+  bool _systemAutofillActive = false;
 
   HibpBreachReport? _hibpReport;
   bool _isCheckingBreaches = false;
@@ -380,6 +395,8 @@ final class VaultController extends ChangeNotifier {
   AutoLockTimeout get autoLockTimeout => _securityPrefs.autoLockTimeout;
   int get clipboardClearSeconds => _securityPrefs.clipboardClearSeconds;
   bool get screenProtectionEnabled => _securityPrefs.screenProtectionEnabled;
+  bool get autofillEnabled => _securityPrefs.autofillEnabled;
+  bool get systemAutofillActive => _systemAutofillActive;
 
   String get cloudBaseUrl => _securityPrefs.cloudBaseUrl;
   bool get isCloudLinked => _cloudSession != null;
@@ -630,6 +647,7 @@ final class VaultController extends ChangeNotifier {
     if (_db == null || !_db!.isUnlocked) return;
     _stage = VaultAuthStage.unlocked;
     _currentTab = ArcanaTab.overview;
+    unawaited(syncAutofillIndexIfEnabled());
     notifyListeners();
   }
 
@@ -673,6 +691,8 @@ final class VaultController extends ChangeNotifier {
           _seedInitialNotifications();
         }
         _stage = VaultAuthStage.unlocked;
+        await _ingestStagedAutofillSaves(db);
+        await syncAutofillIndexIfEnabled();
         if (isCloudLinked) {
           unawaited(syncNow());
         }
@@ -748,6 +768,8 @@ final class VaultController extends ChangeNotifier {
           _loadCloudSessionFromDb(db);
           _reloadDecryptedState();
           _stage = VaultAuthStage.unlocked;
+          await _ingestStagedAutofillSaves(db);
+          await syncAutofillIndexIfEnabled();
           if (_cloudSession != null) {
             final authVerifierB64 =
                 rotation.newSecrets.authKey.runUnlocked(base64Encode);
@@ -1009,6 +1031,8 @@ final class VaultController extends ChangeNotifier {
         }
         _stage = VaultAuthStage.unlocked;
         await screenGuard.setProtected(_securityPrefs.screenProtectionEnabled);
+        await _ingestStagedAutofillSaves(db);
+        await syncAutofillIndexIfEnabled();
         if (isCloudLinked) {
           unawaited(syncNow());
         }
@@ -1049,6 +1073,81 @@ final class VaultController extends ChangeNotifier {
     await _savePreferences();
     await screenGuard.setProtected(enabled);
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Native OS Autofill (Phase 6)
+  // ---------------------------------------------------------------------------
+
+  Future<void> refreshAutofillStatus() async {
+    _systemAutofillActive = await _autofillBridge.isAutofillEnabledBySystem();
+    notifyListeners();
+  }
+
+  Future<bool> openSystemAutofillSettings() async {
+    final opened = await _autofillBridge.openSystemAutofillSettings();
+    await refreshAutofillStatus();
+    return opened;
+  }
+
+  Future<void> setAutofillEnabled(bool enabled) async {
+    _securityPrefs = _securityPrefs.copyWith(autofillEnabled: enabled);
+    await _savePreferences();
+    if (enabled) {
+      await syncAutofillIndexIfEnabled();
+      await refreshAutofillStatus();
+    } else {
+      await _autofillBridge.clearAutofillIndex();
+    }
+    notifyListeners();
+  }
+
+  Future<void> syncAutofillIndexIfEnabled() async {
+    if (!_securityPrefs.autofillEnabled) return;
+    final db = _db;
+    if (db == null || !db.isUnlocked) return;
+
+    final entries = _items
+        .whereType<LoginItem>()
+        .where((l) => !l.isDeleted)
+        .map(AutofillEntry.fromLogin)
+        .toList(growable: false);
+    await _autofillBridge.syncAutofillIndex(entries);
+  }
+
+  Future<void> _ingestStagedAutofillSaves(VaultDatabase db) async {
+    if (!_securityPrefs.autofillEnabled) return;
+    final pending = await _autofillBridge.consumePendingSaves();
+    if (pending.isEmpty) return;
+
+    final now = DateTime.now().toUtc();
+    for (final item in pending) {
+      final urls = <String>[
+        if (item.url != null && item.url!.trim().isNotEmpty) item.url!.trim(),
+        if (item.packageName != null && item.packageName!.trim().isNotEmpty)
+          'androidapp://${item.packageName!.trim()}',
+      ];
+      final login = LoginItem(
+        id: _uuid.v4(),
+        name: item.title,
+        createdAt: now,
+        updatedAt: now,
+        username: item.username,
+        password: item.password,
+        urls: urls,
+      );
+      db.putItem(login);
+      db.logActivity(
+        ActivityEntry(
+          id: _uuid.v4(),
+          title: login.name,
+          action: 'Saved from OS Autofill',
+          itemId: login.id,
+          createdAt: now,
+        ),
+      );
+    }
+    _reloadDecryptedState();
   }
 
   /// Copies a sensitive secret via [ClipboardGuard] (OS sensitive/concealed
@@ -1284,6 +1383,7 @@ final class VaultController extends ChangeNotifier {
           await screenGuard.setProtected(
             _securityPrefs.screenProtectionEnabled,
           );
+          await syncAutofillIndexIfEnabled();
           await syncNow();
           return true;
         } finally {
@@ -1326,6 +1426,7 @@ final class VaultController extends ChangeNotifier {
       _lastSyncedAt = result.syncedAt;
       _syncState = VaultSyncState.synced;
       _reloadDecryptedState();
+      await syncAutofillIndexIfEnabled();
       return result;
     } on ApiException catch (e) {
       if (e.isNetworkError) {
@@ -1529,6 +1630,7 @@ final class VaultController extends ChangeNotifier {
       ),
     );
     _reloadDecryptedState();
+    await syncAutofillIndexIfEnabled();
     notifyListeners();
     scheduleBackgroundSync();
   }
@@ -1547,6 +1649,7 @@ final class VaultController extends ChangeNotifier {
       ),
     );
     _reloadDecryptedState();
+    await syncAutofillIndexIfEnabled();
     notifyListeners();
     scheduleBackgroundSync();
   }
@@ -1728,6 +1831,7 @@ final class VaultController extends ChangeNotifier {
       ),
     );
     _reloadDecryptedState();
+    await syncAutofillIndexIfEnabled();
     notifyListeners();
     scheduleBackgroundSync();
     return result;
@@ -1754,6 +1858,7 @@ final class VaultController extends ChangeNotifier {
       ),
     );
     _reloadDecryptedState();
+    unawaited(syncAutofillIndexIfEnabled());
     notifyListeners();
     scheduleBackgroundSync();
     return result;

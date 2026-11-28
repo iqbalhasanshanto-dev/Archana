@@ -13,6 +13,9 @@ class MainFlutterWindow: NSWindow {
       with: flutterViewController.registrar(forPlugin: "ArcanaSecurityPlugin"),
       window: self
     )
+    ArcanaAutofillPlugin.register(
+      with: flutterViewController.registrar(forPlugin: "ArcanaAutofillPlugin")
+    )
 
     super.awakeFromNib()
   }

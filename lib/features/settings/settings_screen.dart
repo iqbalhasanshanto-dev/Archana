@@ -1006,13 +1006,32 @@ class SettingsScreen extends StatelessWidget {
                             onTap: () => _showThirdPartyImportDialog(context),
                           ),
                           const SizedBox(height: 24),
-                          const ArcanaSectionEyebrow('UPCOMING'),
+                          const ArcanaSectionEyebrow('OS AUTOFILL'),
                           const SizedBox(height: 12),
-                          const VaultItemRow(
+                          VaultItemRow(
                             icon: Icons.auto_fix_high_outlined,
                             title: 'OS Autofill',
-                            subtitle:
-                                'macOS & Android Autofill activates in Phase 6',
+                            subtitle: controller.autofillEnabled
+                                ? 'Encrypted login index synced to system'
+                                : 'Fill logins in Safari, Chrome & apps',
+                            trailing: ArcanaSwitch(
+                              value: controller.autofillEnabled,
+                              onChanged: controller.setAutofillEnabled,
+                            ),
+                            onTap: () => controller.setAutofillEnabled(
+                              !controller.autofillEnabled,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          VaultItemRow(
+                            icon: Icons.admin_panel_settings_outlined,
+                            title: 'Set Arcana as System Autofill',
+                            subtitle: controller.systemAutofillActive
+                                ? 'Active system autofill provider'
+                                : 'Open system settings to enable Arcana',
+                            onTap: () async {
+                              await controller.openSystemAutofillSettings();
+                            },
                           ),
                           const SizedBox(height: 24),
                           ArcanaSecondaryButton(
