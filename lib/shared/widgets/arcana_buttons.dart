@@ -48,6 +48,7 @@ class ArcanaPrimaryButton extends StatelessWidget {
               )
             : Text(
                 label,
+                textAlign: TextAlign.center,
                 style: ArcanaTextStyles.ctaLabel(c.onAccent),
               ),
       ),
@@ -91,6 +92,7 @@ class ArcanaSecondaryButton extends StatelessWidget {
         ),
         child: Text(
           label,
+          textAlign: TextAlign.center,
           style: ArcanaTextStyles.ctaLabel(fg),
         ),
       ),

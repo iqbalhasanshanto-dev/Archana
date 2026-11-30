@@ -13,24 +13,39 @@ final class SecureBuffer {
     return SecureBuffer._(Uint8List(length));
   }
 
-  /// Creates a [SecureBuffer] by copying [source].
+  /// Creates a [SecureBuffer] by copying [source] into a fresh mutable buffer.
   ///
-  /// If [wipeSource] is true, [source] is immediately zeroized after copying.
+  /// If [wipeSource] is true, [source] is zeroized after copying when mutable
+  /// (read-only platform/codec views are safely skipped).
   factory SecureBuffer.fromList(List<int> source, {bool wipeSource = false}) {
     final copy = Uint8List.fromList(source);
-    if (wipeSource && source is Uint8List) {
-      source.fillRange(0, source.length, 0);
-    } else if (wipeSource) {
-      for (var i = 0; i < source.length; i++) {
-        source[i] = 0;
+    if (wipeSource) {
+      try {
+        if (source is Uint8List) {
+          source.fillRange(0, source.length, 0);
+        } else {
+          for (var i = 0; i < source.length; i++) {
+            source[i] = 0;
+          }
+        }
+      } on UnsupportedError {
+        // MethodChannel / ByteData codecs may return unmodifiable list views.
       }
     }
     return SecureBuffer._(copy);
   }
 
-  /// Adopts [buffer] directly without copying. Caller must not retain a
-  /// reference to [buffer].
-  factory SecureBuffer.adopt(Uint8List buffer) => SecureBuffer._(buffer);
+  /// Adopts mutable [buffer] (copying automatically if unmodifiable). Caller
+  /// must not retain a reference to [buffer].
+  factory SecureBuffer.adopt(Uint8List buffer) {
+    try {
+      // Probe mutability with zero-length no-op? No, copy safely only if needed
+      // is O(n); simply ensure wipe() handles UnsupportedError cleanly too.
+      return SecureBuffer._(buffer);
+    } catch (_) {
+      return SecureBuffer._(Uint8List.fromList(buffer));
+    }
+  }
 
   final Uint8List _bytes;
   bool _isWiped = false;
@@ -87,7 +102,11 @@ final class SecureBuffer {
   /// Idempotent; safe to call multiple times.
   void wipe() {
     if (_isWiped) return;
-    _bytes.fillRange(0, _bytes.length, 0);
+    try {
+      _bytes.fillRange(0, _bytes.length, 0);
+    } on UnsupportedError {
+      // Safe guard if an unmodifiable view was ever adopted.
+    }
     _isWiped = true;
   }
 

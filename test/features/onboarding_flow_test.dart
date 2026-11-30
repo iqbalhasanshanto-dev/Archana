@@ -46,7 +46,7 @@ void main() {
     );
     await tester.pump();
     await tester.tap(
-      find.text('Skip email verification (local/personal vault)'),
+      find.text('Skip (Local / Personal vault)'),
     );
     await tester.pumpAndSettle();
 

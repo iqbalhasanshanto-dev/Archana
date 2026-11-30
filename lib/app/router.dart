@@ -33,6 +33,41 @@ class ArcanaRouter extends StatefulWidget {
 class _ArcanaRouterState extends State<ArcanaRouter> {
   _OnboardingStep _onboardingStep = _OnboardingStep.intro;
   String _pendingEmail = '';
+  late VaultAuthStage _lastStage;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastStage = widget.controller.stage;
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ArcanaRouter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      _lastStage = widget.controller.stage;
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    final current = widget.controller.stage;
+    if (current == VaultAuthStage.onboarding &&
+        _lastStage != VaultAuthStage.onboarding &&
+        !widget.controller.hasExistingVault) {
+      _onboardingStep = _OnboardingStep.intro;
+      _pendingEmail = '';
+    }
+    _lastStage = current;
+  }
 
   @override
   Widget build(BuildContext context) {

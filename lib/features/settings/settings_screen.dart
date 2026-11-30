@@ -788,6 +788,40 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _confirmDeleteLocalVault(BuildContext context) async {
+    final c = context.arcana;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Delete local vault data?',
+          style: ArcanaTextStyles.sectionTitle(c.textPrimary),
+        ),
+        content: Text(
+          'This erases the local encrypted database, biometric keys, and autofill cache from this device. Cloud-synced vaults can still be restored by signing back in; local-only vaults cannot be recovered unless you have an .arcana backup.',
+          style: ArcanaTextStyles.bodySmall(c.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Delete local data',
+              style: TextStyle(color: c.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await controller.deleteLocalVaultData();
+    if (!context.mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.arcana;
@@ -1041,6 +1075,12 @@ class SettingsScreen extends StatelessWidget {
                               Navigator.of(context).popUntil((r) => r.isFirst);
                               controller.lockVault();
                             },
+                          ),
+                          const SizedBox(height: 12),
+                          ArcanaSecondaryButton(
+                            label: 'Log out / Delete local vault data',
+                            textColor: c.danger,
+                            onPressed: () => _confirmDeleteLocalVault(context),
                           ),
                           const ArcanaEncryptionFooter(),
                         ],

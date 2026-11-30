@@ -155,15 +155,15 @@ class _AuthScreenState extends State<AuthScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 6, 24, 0),
+                      padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
                       child: Row(
                         children: [
                           if (widget.onBack != null)
-                            ArcanaBackButton(size: 44, onPressed: widget.onBack)
+                            ArcanaBackButton(onPressed: widget.onBack)
                           else
-                            const SizedBox(width: 44),
+                            const SizedBox(width: 40),
                           const Spacer(),
-                          const ArcanaLogoMark(size: 44),
+                          const ArcanaLogoMark(size: 40),
                         ],
                       ),
                     ),

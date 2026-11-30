@@ -35,18 +35,18 @@ class AppearanceScreen extends StatelessWidget {
               maxWidth: ArcanaResponsive.mobileMaxContentWidth,
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 6, 24, 20),
+              padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
                       if (onBack != null)
-                        ArcanaBackButton(size: 44, onPressed: onBack)
+                        ArcanaBackButton(onPressed: onBack)
                       else
-                        const SizedBox(width: 44),
+                        const SizedBox(width: 40),
                       const Spacer(),
-                      const ArcanaLogoMark(size: 44),
+                      const ArcanaLogoMark(size: 40),
                     ],
                   ),
                   const SizedBox(height: 20),

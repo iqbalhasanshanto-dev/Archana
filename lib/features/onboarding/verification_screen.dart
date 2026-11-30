@@ -134,9 +134,9 @@ class _VerificationScreenState extends State<VerificationScreen> {
       if (!mounted) return;
       final friendly = switch (e.code) {
         'OTP_EMAIL_NOT_CONFIGURED' =>
-          'Email delivery is not configured on this server. Use "Skip email verification" below for a local/personal vault.',
+          'Email delivery is not configured on this server. Use "Skip (Local / Personal vault)" below.',
         _ when e.isNetworkError =>
-          'Unable to reach sync server right now. You can skip verification below for a local/personal vault.',
+          'Unable to reach sync server right now. You can use "Skip (Local / Personal vault)" below.',
         _ => e.message,
       };
       setState(() {
@@ -265,15 +265,15 @@ class _VerificationScreenState extends State<VerificationScreen> {
               maxWidth: ArcanaResponsive.mobileMaxContentWidth,
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 6, 24, 24),
+              padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      ArcanaBackButton(size: 44, onPressed: widget.onBack),
+                      ArcanaBackButton(onPressed: widget.onBack),
                       const Spacer(),
-                      const ArcanaLogoMark(size: 44),
+                      const ArcanaLogoMark(size: 40),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -472,7 +472,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
                   ),
                   const SizedBox(height: 12),
                   ArcanaSecondaryButton(
-                    label: 'Skip email verification (local/personal vault)',
+                    label: 'Skip (Local / Personal vault)',
                     onPressed: _skipVerification,
                   ),
                 ],

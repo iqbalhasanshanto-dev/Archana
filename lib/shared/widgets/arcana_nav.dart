@@ -299,78 +299,81 @@ Future<QuickCreateAction?> showAddItemSheet(BuildContext context) {
   final c = context.arcana;
   return showModalBottomSheet<QuickCreateAction>(
     context: context,
+    isScrollControlled: true,
     backgroundColor: c.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(ArcanaRadii.sheet)),
     ),
     builder: (ctx) {
       return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Add to your vault',
-                          style: ArcanaTextStyles.headerTitle(c.textPrimary),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'What would you like to keep safe?',
-                          style: ArcanaTextStyles.caption(c.textSecondary),
-                        ),
-                      ],
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Add to your vault',
+                            style: ArcanaTextStyles.headerTitle(c.textPrimary),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'What would you like to keep safe?',
+                            style: ArcanaTextStyles.caption(c.textSecondary),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, color: c.textSecondary),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              _SheetOption(
-                icon: Icons.north_east_rounded,
-                title: 'Login',
-                subtitle: 'Usernames, passwords, and websites',
-                onTap: () => Navigator.pop(ctx, QuickCreateAction.login),
-              ),
-              const SizedBox(height: 10),
-              _SheetOption(
-                icon: Icons.credit_card_outlined,
-                title: 'Card',
-                subtitle: 'Scan a card or enter it yourself',
-                onTap: () => Navigator.pop(ctx, QuickCreateAction.card),
-              ),
-              const SizedBox(height: 10),
-              _SheetOption(
-                icon: Icons.badge_outlined,
-                title: 'Identity',
-                subtitle: 'Personal details, passport, or ID',
-                onTap: () => Navigator.pop(ctx, QuickCreateAction.identity),
-              ),
-              const SizedBox(height: 10),
-              _SheetOption(
-                icon: Icons.notes_rounded,
-                title: 'Secure note',
-                subtitle: 'Private notes and custom fields',
-                onTap: () => Navigator.pop(ctx, QuickCreateAction.secureNote),
-              ),
-              const SizedBox(height: 10),
-              _SheetOption(
-                icon: Icons.create_new_folder_outlined,
-                title: 'Folder',
-                subtitle: 'Give your vault a little structure',
-                onTap: () => Navigator.pop(ctx, QuickCreateAction.folder),
-              ),
-            ],
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: c.textSecondary),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                _SheetOption(
+                  icon: Icons.north_east_rounded,
+                  title: 'Login',
+                  subtitle: 'Usernames, passwords, and websites',
+                  onTap: () => Navigator.pop(ctx, QuickCreateAction.login),
+                ),
+                const SizedBox(height: 10),
+                _SheetOption(
+                  icon: Icons.credit_card_outlined,
+                  title: 'Card',
+                  subtitle: 'Scan a card or enter it yourself',
+                  onTap: () => Navigator.pop(ctx, QuickCreateAction.card),
+                ),
+                const SizedBox(height: 10),
+                _SheetOption(
+                  icon: Icons.badge_outlined,
+                  title: 'Identity',
+                  subtitle: 'Personal details, passport, or ID',
+                  onTap: () => Navigator.pop(ctx, QuickCreateAction.identity),
+                ),
+                const SizedBox(height: 10),
+                _SheetOption(
+                  icon: Icons.notes_rounded,
+                  title: 'Secure note',
+                  subtitle: 'Private notes and custom fields',
+                  onTap: () => Navigator.pop(ctx, QuickCreateAction.secureNote),
+                ),
+                const SizedBox(height: 10),
+                _SheetOption(
+                  icon: Icons.create_new_folder_outlined,
+                  title: 'Folder',
+                  subtitle: 'Give your vault a little structure',
+                  onTap: () => Navigator.pop(ctx, QuickCreateAction.folder),
+                ),
+              ],
+            ),
           ),
         ),
       );

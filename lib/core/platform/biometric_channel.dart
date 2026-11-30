@@ -112,6 +112,7 @@ final class BiometricChannel {
   /// wrapped inside a [SecureBuffer].
   Future<SecureBuffer> unlockWithBiometrics(String localizedReason) async {
     Uint8List? rawBytes;
+    Uint8List? mutableCopy;
     try {
       rawBytes = await _channel.invokeMethod<Uint8List>(
         'retrieveBiometricVaultKey',
@@ -123,7 +124,8 @@ final class BiometricChannel {
           message: 'Biometric unlock returned an invalid vault key.',
         );
       }
-      return SecureBuffer.fromList(rawBytes, wipeSource: true);
+      mutableCopy = Uint8List.fromList(rawBytes);
+      return SecureBuffer.fromList(mutableCopy, wipeSource: true);
     } on MissingPluginException {
       throw const PlatformSecurityException(
         code: 'UNSUPPORTED',
@@ -135,7 +137,14 @@ final class BiometricChannel {
         message: e.message ?? 'Biometric authentication failed.',
       );
     } finally {
-      rawBytes?.fillRange(0, rawBytes.length, 0);
+      mutableCopy?.fillRange(0, mutableCopy.length, 0);
+      if (rawBytes != null) {
+        try {
+          rawBytes.fillRange(0, rawBytes.length, 0);
+        } on UnsupportedError {
+          // Codec buffer returned from native MethodChannel may be unmodifiable.
+        }
+      }
     }
   }
 

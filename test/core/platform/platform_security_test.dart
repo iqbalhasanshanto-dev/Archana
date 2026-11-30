@@ -88,6 +88,32 @@ void main() {
       expect(storedKey, isNull);
     });
 
+    test('handles unmodifiable Uint8List views returned from MethodChannel cleanly',
+        () async {
+      final readOnlyKey =
+          Uint8List.fromList(List<int>.generate(32, (i) => 255 - i))
+              .asUnmodifiableView();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(BiometricChannel.defaultChannel,
+              (call) async {
+        if (call.method == 'retrieveBiometricVaultKey') {
+          return readOnlyKey;
+        }
+        return null;
+      });
+
+      final storage = SecureStorage();
+      final unwrapped = await storage.readBiometricVaultKey();
+      expect(unwrapped.length, 32);
+      expect(
+        unwrapped.copyBytes(),
+        equals(List<int>.generate(32, (i) => 255 - i)),
+      );
+      // Should not throw UnsupportedError even though source was unmodifiable.
+      unwrapped.wipe();
+      expect(unwrapped.isWiped, isTrue);
+    });
+
     test('surfaces structured cancellation and error states', () async {
       final storage = SecureStorage();
       forcedErrorCode = 'USER_CANCELLED';

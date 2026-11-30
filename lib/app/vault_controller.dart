@@ -910,8 +910,64 @@ final class VaultController extends ChangeNotifier {
     _folders = const <Folder>[];
     _items = const <VaultItem>[];
     _activities = const <ActivityEntry>[];
+    _hibpReport = null;
+    _breachError = null;
     _lastError = null;
     _stage = _envelope == null ? VaultAuthStage.onboarding : VaultAuthStage.auth;
+    notifyListeners();
+  }
+
+  /// Logs out of this device and irreversibly erases all local encrypted vault
+  /// data (`arcana_vault.db`, `vault_meta.json`, `vault_prefs.json`),
+  /// biometric Keychain/Keystore keys, and local autofill caches.
+  Future<void> deleteLocalVaultData() async {
+    _db?.lock();
+    _db = null;
+
+    try {
+      await _secureStorage.clearBiometricVaultKey();
+    } catch (_) {
+      // Best-effort purge when running on hosts without biometric storage.
+    }
+    try {
+      await _autofillBridge.clearAutofillIndex();
+    } catch (_) {
+      // Best-effort purge when running on hosts without autofill storage.
+    }
+
+    final dbPath = await _dbPath();
+    for (final candidate in <File>[
+      File(dbPath),
+      File('$dbPath-wal'),
+      File('$dbPath-shm'),
+      File('$dbPath-journal'),
+      await _envelopeFile(),
+      await _prefsFile(),
+    ]) {
+      if (candidate.existsSync()) {
+        candidate.deleteSync();
+      }
+    }
+
+    _envelope = null;
+    _cloudSession = null;
+    _connectedDevices = const <RemoteDevice>[];
+    _syncState = VaultSyncState.idle;
+    _syncError = null;
+    _pendingSyncCount = 0;
+    _lastSyncedAt = null;
+    _folders = const <Folder>[];
+    _items = const <VaultItem>[];
+    _activities = const <ActivityEntry>[];
+    _notifications = const <ArcanaNotification>[];
+    _hibpReport = null;
+    _breachError = null;
+    _systemAutofillActive = false;
+    _securityPrefs = const VaultSecurityPreferences();
+    _lastError = null;
+    _stage = VaultAuthStage.onboarding;
+
+    await screenGuard.setProtected(_securityPrefs.screenProtectionEnabled);
     notifyListeners();
   }
 

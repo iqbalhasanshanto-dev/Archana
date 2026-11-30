@@ -133,12 +133,12 @@ void main() {
     );
     await tester.pump();
     expect(
-      find.textContaining('Email delivery is not configured'),
+      find.textContaining('Use "Skip (Local / Personal vault)"'),
       findsOneWidget,
     );
 
     await tester.tap(
-      find.text('Skip email verification (local/personal vault)'),
+      find.text('Skip (Local / Personal vault)'),
     );
     expect(verifiedEmail, 'adam@arcana.app');
   });
