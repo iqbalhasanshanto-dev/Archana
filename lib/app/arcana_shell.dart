@@ -281,14 +281,46 @@ class _ArcanaShellState extends State<ArcanaShell> {
                     constraints: const BoxConstraints(
                       maxWidth: ArcanaResponsive.mobileMaxContentWidth,
                     ),
-                    child: mainContent,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) {
+                        final slide = Tween<Offset>(
+                          begin: const Offset(0, 0.02),
+                          end: Offset.zero,
+                        ).animate(animation);
+                        return FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: slide,
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: KeyedSubtree(
+                        key: ValueKey<ArcanaTab>(tab),
+                        child: mainContent,
+                      ),
+                    ),
                   ),
                 ),
-                if (_quickMenuOpen)
-                  QuickActionMenuOverlay(
-                    onDismiss: () => setState(() => _quickMenuOpen = false),
-                    onSelect: _handleQuickAction,
-                  ),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  reverseDuration: const Duration(milliseconds: 160),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: _quickMenuOpen
+                      ? QuickActionMenuOverlay(
+                          key: const ValueKey('quick-menu-open'),
+                          onDismiss: () =>
+                              setState(() => _quickMenuOpen = false),
+                          onSelect: _handleQuickAction,
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('quick-menu-closed'),
+                        ),
+                ),
                 Align(
                   alignment: Alignment.bottomCenter,
                   child: ArcanaBottomNavBar(

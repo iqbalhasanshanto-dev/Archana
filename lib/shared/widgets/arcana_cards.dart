@@ -129,16 +129,20 @@ class VaultCategoryTile extends StatelessWidget {
     required this.label,
     required this.count,
     required this.onTap,
+    this.accentColor,
   });
 
   final IconData icon;
   final String label;
   final int count;
   final VoidCallback onTap;
+  final Color? accentColor;
 
   @override
   Widget build(BuildContext context) {
     final c = context.arcana;
+    final fg = accentColor ?? c.accentText;
+    final bg = accentColor != null ? c.tintOf(accentColor!) : c.iconTileBg;
     return Material(
       color: c.surface,
       shape: RoundedRectangleBorder(
@@ -149,19 +153,27 @@ class VaultCategoryTile extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 22, color: c.accentText),
-              const SizedBox(height: 10),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 19, color: fg),
+              ),
+              const SizedBox(height: 8),
               Text(
                 label,
                 style: ArcanaTextStyles.bodySmall(c.textPrimary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 3),
               Text(
                 '$count items',
                 style: ArcanaTextStyles.caption(c.textSecondary),
@@ -184,6 +196,7 @@ class VaultItemRow extends StatelessWidget {
     this.onTap,
     this.trailing,
     this.iconColor,
+    this.iconBgColor,
   });
 
   final IconData icon;
@@ -192,6 +205,7 @@ class VaultItemRow extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? trailing;
   final Color? iconColor;
+  final Color? iconBgColor;
 
   @override
   Widget build(BuildContext context) {
@@ -213,7 +227,7 @@ class VaultItemRow extends StatelessWidget {
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: c.iconTileBg,
+                  color: iconBgColor ?? c.iconTileBg,
                   borderRadius: BorderRadius.circular(ArcanaRadii.iconTile),
                 ),
                 child: Icon(

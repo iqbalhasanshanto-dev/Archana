@@ -97,7 +97,7 @@ class _VaultScreenState extends State<VaultScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: Icon(Icons.badge_outlined, color: c.accentText),
+                leading: Icon(Icons.badge_outlined, color: c.amber),
                 title: Text(
                   'Identities',
                   style: ArcanaTextStyles.bodyMedium(c.textPrimary),
@@ -105,20 +105,12 @@ class _VaultScreenState extends State<VaultScreen> {
                 onTap: () => Navigator.pop(ctx, VaultFilter.identities),
               ),
               ListTile(
-                leading: Icon(Icons.notes_rounded, color: c.accentText),
+                leading: Icon(Icons.notes_rounded, color: c.coral),
                 title: Text(
                   'Secure notes',
                   style: ArcanaTextStyles.bodyMedium(c.textPrimary),
                 ),
                 onTap: () => Navigator.pop(ctx, VaultFilter.notes),
-              ),
-              ListTile(
-                leading: Icon(Icons.folder_outlined, color: c.accentText),
-                title: Text(
-                  'Folders',
-                  style: ArcanaTextStyles.bodyMedium(c.textPrimary),
-                ),
-                onTap: () => Navigator.pop(ctx, VaultFilter.folders),
               ),
             ],
           ),
@@ -136,6 +128,11 @@ class _VaultScreenState extends State<VaultScreen> {
     final allItems = widget.controller.items;
     final folders = widget.controller.folders;
     final q = _searchCtrl.text.trim();
+    final visibleFolders = q.isEmpty
+        ? folders
+        : folders
+            .where((f) => f.name.toLowerCase().contains(q.toLowerCase()))
+            .toList();
 
     final filteredItems = allItems.where((item) {
       if (!_matchesQuery(item, q)) return false;
@@ -210,29 +207,33 @@ class _VaultScreenState extends State<VaultScreen> {
                 selected: _filter == VaultFilter.all,
                 onTap: () => setState(() => _filter = VaultFilter.all),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               _FilterChip(
                 label: 'Logins',
                 selected: _filter == VaultFilter.logins,
                 onTap: () => setState(() => _filter = VaultFilter.logins),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               _FilterChip(
                 label: 'Cards',
                 selected: _filter == VaultFilter.cards,
                 onTap: () => setState(() => _filter = VaultFilter.cards),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              _FilterChip(
+                label: 'Folders',
+                selected: _filter == VaultFilter.folders,
+                onTap: () => setState(() => _filter = VaultFilter.folders),
+              ),
+              const SizedBox(width: 6),
               _FilterChip(
                 label: switch (_filter) {
                   VaultFilter.identities => 'Identities ⌄',
                   VaultFilter.notes => 'Notes ⌄',
-                  VaultFilter.folders => 'Folders ⌄',
                   _ => 'More ⌄',
                 },
                 selected: _filter == VaultFilter.identities ||
-                    _filter == VaultFilter.notes ||
-                    _filter == VaultFilter.folders,
+                    _filter == VaultFilter.notes,
                 onTap: _showMoreMenu,
               ),
             ],
@@ -242,17 +243,58 @@ class _VaultScreenState extends State<VaultScreen> {
         if (_filter == VaultFilter.folders) ...[
           const ArcanaSectionEyebrow('FOLDERS'),
           const SizedBox(height: 12),
-          for (final folder in folders) ...[
-            VaultItemRow(
-              icon: Icons.folder_outlined,
-              title: folder.name,
-              subtitle:
-                  '${allItems.where((i) => i.folderId == folder.id).length} items',
-              onTap: () => widget.onOpenFolder(folder),
-            ),
-            const SizedBox(height: 10),
-          ],
+          if (visibleFolders.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(ArcanaRadii.card),
+                border: Border.all(color: c.border),
+              ),
+              child: Text(
+                q.isEmpty
+                    ? 'No folders yet. Tap + to create your first folder.'
+                    : 'No folders match "$q".',
+                style: ArcanaTextStyles.bodySmall(c.textSecondary),
+              ),
+            )
+          else
+            for (final folder in visibleFolders) ...[
+              VaultItemRow(
+                icon: Icons.folder_outlined,
+                title: folder.name,
+                subtitle:
+                    '${allItems.where((i) => i.folderId == folder.id).length} items',
+                iconColor: c.accentText,
+                iconBgColor: c.tintOf(c.accentText),
+                onTap: () => widget.onOpenFolder(folder),
+              ),
+              const SizedBox(height: 10),
+            ],
         ] else ...[
+          if (_filter == VaultFilter.all && visibleFolders.isNotEmpty) ...[
+            const ArcanaSectionEyebrow('FOLDERS'),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 62,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: visibleFolders.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (context, index) {
+                  final folder = visibleFolders[index];
+                  final count =
+                      allItems.where((i) => i.folderId == folder.id).length;
+                  return _FolderStripCard(
+                    name: folder.name,
+                    count: count,
+                    onTap: () => widget.onOpenFolder(folder),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 20),
+          ],
           if (favorites.isNotEmpty) ...[
             const ArcanaSectionEyebrow('FAVORITES'),
             const SizedBox(height: 12),
@@ -315,6 +357,7 @@ class _SelectableVaultRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.arcana;
+    final accent = colorForVaultItem(item.itemType, c);
     return Container(
       decoration: selected
           ? BoxDecoration(
@@ -326,7 +369,79 @@ class _SelectableVaultRow extends StatelessWidget {
         icon: iconForVaultItem(item.itemType),
         title: item.name,
         subtitle: subtitleForVaultItem(item),
+        iconColor: accent,
+        iconBgColor: c.tintOf(accent),
         onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _FolderStripCard extends StatelessWidget {
+  const _FolderStripCard({
+    required this.name,
+    required this.count,
+    required this.onTap,
+  });
+
+  final String name;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arcana;
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: c.border),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: c.tintOf(c.accentText),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  Icons.folder_outlined,
+                  size: 19,
+                  color: c.accentText,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 140),
+                    child: Text(
+                      name,
+                      style: ArcanaTextStyles.bodySmall(c.textPrimary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    '$count items',
+                    style: ArcanaTextStyles.caption(c.textSecondary),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -356,7 +471,7 @@ class _FilterChip extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(ArcanaRadii.chip),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
           child: Text(
             label,
             style: TextStyle(

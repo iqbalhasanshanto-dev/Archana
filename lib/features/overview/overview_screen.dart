@@ -102,6 +102,7 @@ class OverviewScreen extends StatelessWidget {
                 icon: Icons.vpn_key_outlined,
                 label: 'Logins',
                 count: loginCount,
+                accentColor: c.emerald,
                 onTap: () => onOpenVaultWithFilter(VaultItemType.login),
               ),
             ),
@@ -111,6 +112,7 @@ class OverviewScreen extends StatelessWidget {
                 icon: Icons.credit_card_outlined,
                 label: 'Cards',
                 count: cardCount,
+                accentColor: c.sky,
                 onTap: () => onOpenVaultWithFilter(VaultItemType.card),
               ),
             ),
@@ -120,6 +122,7 @@ class OverviewScreen extends StatelessWidget {
                 icon: Icons.badge_outlined,
                 label: 'Identities',
                 count: identityCount,
+                accentColor: c.amber,
                 onTap: () => onOpenVaultWithFilter(VaultItemType.identity),
               ),
             ),
@@ -129,6 +132,7 @@ class OverviewScreen extends StatelessWidget {
                 icon: Icons.notes_rounded,
                 label: 'Notes',
                 count: noteCount,
+                accentColor: c.coral,
                 onTap: () => onOpenVaultWithFilter(VaultItemType.secureNote),
               ),
             ),
@@ -174,11 +178,18 @@ class OverviewScreen extends StatelessWidget {
           )
         else
           for (final item in recent) ...[
-            VaultItemRow(
-              icon: iconForVaultItem(item.itemType),
-              title: item.name,
-              subtitle: subtitleForVaultItem(item),
-              onTap: () => onOpenItem(item),
+            Builder(
+              builder: (context) {
+                final accent = colorForVaultItem(item.itemType, c);
+                return VaultItemRow(
+                  icon: iconForVaultItem(item.itemType),
+                  title: item.name,
+                  subtitle: subtitleForVaultItem(item),
+                  iconColor: accent,
+                  iconBgColor: c.tintOf(accent),
+                  onTap: () => onOpenItem(item),
+                );
+              },
             ),
             const SizedBox(height: 10),
           ],
@@ -272,6 +283,13 @@ IconData iconForVaultItem(VaultItemType type) => switch (type) {
       VaultItemType.card => Icons.credit_card_outlined,
       VaultItemType.identity => Icons.badge_outlined,
       VaultItemType.secureNote => Icons.notes_rounded,
+    };
+
+Color colorForVaultItem(VaultItemType type, ArcanaColors c) => switch (type) {
+      VaultItemType.login => c.emerald,
+      VaultItemType.card => c.sky,
+      VaultItemType.identity => c.amber,
+      VaultItemType.secureNote => c.coral,
     };
 
 String subtitleForVaultItem(VaultItem item) {

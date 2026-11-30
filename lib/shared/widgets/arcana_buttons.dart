@@ -64,12 +64,14 @@ class ArcanaSecondaryButton extends StatelessWidget {
     required this.onPressed,
     this.height = ArcanaSpacing.secondaryCtaHeight,
     this.textColor,
+    this.textStyle,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final double height;
   final Color? textColor;
+  final TextStyle? textStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +95,7 @@ class ArcanaSecondaryButton extends StatelessWidget {
         child: Text(
           label,
           textAlign: TextAlign.center,
-          style: ArcanaTextStyles.ctaLabel(fg),
+          style: textStyle ?? ArcanaTextStyles.ctaLabel(fg),
         ),
       ),
     );

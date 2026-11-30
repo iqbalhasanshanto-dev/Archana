@@ -450,6 +450,8 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
       ],
       ArcanaSecondaryButton(
         label: 'Generate a password  ↗',
+        height: 44,
+        textStyle: ArcanaTextStyles.compactAction(c.textPrimary),
         onPressed: _openGenerator,
       ),
       const SizedBox(height: 20),
@@ -478,16 +480,23 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _scanTotpQrOrPaste,
-                      icon: const Icon(Icons.qr_code_scanner_outlined, size: 18),
-                      label: const Text('Scan QR / Paste otpauth://'),
+              SizedBox(
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: _scanTotpQrOrPaste,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: c.surface,
+                    foregroundColor: c.textPrimary,
+                    side: BorderSide(color: c.border),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22),
                     ),
+                    textStyle: ArcanaTextStyles.compactAction(c.textPrimary),
                   ),
-                ],
+                  icon: const Icon(Icons.qr_code_scanner_outlined, size: 17),
+                  label: const Text('Scan QR / Paste otpauth://'),
+                ),
               ),
               if (text.isNotEmpty) ...[
                 const SizedBox(height: 6),
@@ -662,6 +671,8 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
         icon: Icons.document_scanner_outlined,
         title: 'Scan a card',
         subtitle: 'On-device camera OCR · zero cloud upload',
+        iconColor: c.sky,
+        iconBgColor: c.tintOf(c.sky),
         onTap: _openCardScanner,
       ),
       const SizedBox(height: 14),
@@ -739,6 +750,8 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
         icon: Icons.badge_outlined,
         title: 'Scan Passport or National ID',
         subtitle: 'On-device MRZ & document OCR · never uploaded',
+        iconColor: c.amber,
+        iconBgColor: c.tintOf(c.amber),
         onTap: _openIdentityScanner,
       ),
       const SizedBox(height: 20),

@@ -134,6 +134,14 @@ abstract final class ArcanaTextStyles {
         height: 1.4,
         color: color,
       );
+
+  static TextStyle compactAction(Color color) => TextStyle(
+        fontFamily: ctaFont,
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+        height: 1.35,
+        color: color,
+      );
 }
 
 /// Verified Dark & Light color tokens extracted from Figma file `xHcBT05jO9s23ogY8LA4pQ`.
@@ -162,6 +170,10 @@ final class ArcanaColors extends ThemeExtension<ArcanaColors> {
     required this.splashGrid,
     required this.navPillBg,
     required this.scrim,
+    required this.emerald,
+    required this.sky,
+    required this.amber,
+    required this.coral,
   });
 
   /// Exact Dark Theme tokens from Figma (`01`, `02`, `34` + Dark frames).
@@ -188,6 +200,10 @@ final class ArcanaColors extends ThemeExtension<ArcanaColors> {
     splashGrid: Color(0xFF22261D),
     navPillBg: Color(0xFF161616),
     scrim: Color(0xCC000000),
+    emerald: Color(0xFF4ADE80),
+    sky: Color(0xFF38BDF8),
+    amber: Color(0xFFF5B041),
+    coral: Color(0xFFFB7185),
   );
 
   /// Exact Light Theme tokens sampled from Figma Light screenshots (`09`, `20`, `23`, `28`).
@@ -214,6 +230,10 @@ final class ArcanaColors extends ThemeExtension<ArcanaColors> {
     splashGrid: Color(0xFFE5E7DF),
     navPillBg: Color(0xFFFFFFFF),
     scrim: Color(0x80181A13),
+    emerald: Color(0xFF15803D),
+    sky: Color(0xFF0369A1),
+    amber: Color(0xFF905714),
+    coral: Color(0xFFBE123C),
   );
 
   final Color canvas;
@@ -238,6 +258,14 @@ final class ArcanaColors extends ThemeExtension<ArcanaColors> {
   final Color splashGrid;
   final Color navPillBg;
   final Color scrim;
+  final Color emerald;
+  final Color sky;
+  final Color amber;
+  final Color coral;
+
+  /// Subtle translucent background tint for semantic icon tiles and pills.
+  Color tintOf(Color accentColor) =>
+      accentColor.withValues(alpha: canvas.computeLuminance() > 0.5 ? 0.12 : 0.16);
 
   @override
   ArcanaColors copyWith({
@@ -263,6 +291,10 @@ final class ArcanaColors extends ThemeExtension<ArcanaColors> {
     Color? splashGrid,
     Color? navPillBg,
     Color? scrim,
+    Color? emerald,
+    Color? sky,
+    Color? amber,
+    Color? coral,
   }) {
     return ArcanaColors(
       canvas: canvas ?? this.canvas,
@@ -287,6 +319,10 @@ final class ArcanaColors extends ThemeExtension<ArcanaColors> {
       splashGrid: splashGrid ?? this.splashGrid,
       navPillBg: navPillBg ?? this.navPillBg,
       scrim: scrim ?? this.scrim,
+      emerald: emerald ?? this.emerald,
+      sky: sky ?? this.sky,
+      amber: amber ?? this.amber,
+      coral: coral ?? this.coral,
     );
   }
 
@@ -316,6 +352,10 @@ final class ArcanaColors extends ThemeExtension<ArcanaColors> {
       splashGrid: Color.lerp(splashGrid, other.splashGrid, t)!,
       navPillBg: Color.lerp(navPillBg, other.navPillBg, t)!,
       scrim: Color.lerp(scrim, other.scrim, t)!,
+      emerald: Color.lerp(emerald, other.emerald, t)!,
+      sky: Color.lerp(sky, other.sky, t)!,
+      amber: Color.lerp(amber, other.amber, t)!,
+      coral: Color.lerp(coral, other.coral, t)!,
     );
   }
 }
