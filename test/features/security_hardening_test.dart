@@ -94,8 +94,8 @@ void main() {
       );
     });
 
-    // Screen protection enabled by default during initialize().
-    expect(screenStates, <bool>[true]);
+    // Screen protection starts disabled during UI QA by default in initialize().
+    expect(screenStates, <bool>[false]);
 
     // Mount SettingsScreen directly to toggle Phase 3 controls.
     await tester.pumpWidget(
@@ -138,15 +138,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.clipboardClearSeconds, 15);
 
-    // Toggle screen protection OFF then ON
+    // Toggle screen protection ON and verify ScreenGuard + state update
     await tester.scrollUntilVisible(
       find.text('Screen capture protection'),
       200,
     );
     await tester.tap(find.text('Screen capture protection'));
     await tester.pumpAndSettle();
-    expect(controller.screenProtectionEnabled, isFalse);
-    expect(screenStates.last, isFalse);
+    expect(controller.screenProtectionEnabled, isTrue);
+    expect(screenStates.last, isTrue);
 
     // Copy password from ItemDetailScreen and verify ClipboardGuard TTL + pill
     final loginItem = controller.items.first;

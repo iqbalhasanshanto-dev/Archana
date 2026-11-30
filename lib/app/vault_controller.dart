@@ -171,7 +171,9 @@ final class VaultSecurityPreferences {
     this.biometricsEnabled = false,
     this.autoLockTimeout = AutoLockTimeout.fiveMinutes,
     this.clipboardClearSeconds = 30,
-    this.screenProtectionEnabled = true,
+    // Temporarily disabled by default during UI QA so screenshots & recordings work;
+    // toggleable in Settings -> Screen capture protection and restore to true for v1.0 release.
+    this.screenProtectionEnabled = false,
     this.autofillEnabled = false,
     this.cloudBaseUrl = SyncApiClient.defaultBaseUrl,
     this.cloudDeviceId,
@@ -186,7 +188,7 @@ final class VaultSecurityPreferences {
       clipboardClearSeconds:
           (json['clipboardClearSeconds'] as num?)?.toInt() ?? 30,
       screenProtectionEnabled:
-          json['screenProtectionEnabled'] as bool? ?? true,
+          json['screenProtectionEnabled'] as bool? ?? false,
       autofillEnabled: json['autofillEnabled'] as bool? ?? false,
       cloudBaseUrl:
           (json['cloudBaseUrl'] as String?) ?? SyncApiClient.defaultBaseUrl,

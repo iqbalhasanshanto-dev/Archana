@@ -17,7 +17,7 @@ final class ArcanaSecurityPlugin: NSObject, FlutterPlugin {
   private weak var window: NSWindow?
   private var lastCopyChangeCount: Int?
   private var pendingClearWorkItem: DispatchWorkItem?
-  private var isScreenProtected: Bool = true
+  private var isScreenProtected: Bool = false
 
   init(window: NSWindow?) {
     self.window = window
@@ -34,7 +34,6 @@ final class ArcanaSecurityPlugin: NSObject, FlutterPlugin {
       binaryMessenger: registrar.messenger
     )
     let instance = ArcanaSecurityPlugin(window: window)
-    instance.applyWindowProtection(true)
     registrar.addMethodCallDelegate(instance, channel: channel)
   }
 

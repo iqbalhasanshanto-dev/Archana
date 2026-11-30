@@ -10,7 +10,7 @@ final class ScreenGuard {
       : _channel = channel ?? BiometricChannel.defaultChannel;
 
   final MethodChannel _channel;
-  bool _isProtected = true;
+  bool _isProtected = false;
 
   bool get isProtected => _isProtected;
 

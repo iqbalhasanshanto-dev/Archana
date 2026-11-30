@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme/arcana_tokens.dart';
 
-/// Rounded-square `Arcana · original square A` brand mark (`23%` corner ratio).
+/// Rounded-square `Arcana · original square A` brand mark (`23%` corner ratio)
+/// exported directly from Figma (`1:591` / `assets/images/arcana_logo.png`).
 class ArcanaLogoMark extends StatelessWidget {
   const ArcanaLogoMark({
     super.key,
@@ -20,57 +21,28 @@ class ArcanaLogoMark extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: const Color(0xFF151811),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: c.accent.withValues(alpha: 0.35),
-          width: 1,
-        ),
         boxShadow: [
           BoxShadow(
             color: c.accent.withValues(alpha: 0.14),
-            blurRadius: size * 0.35,
+            blurRadius: size * 0.32,
             spreadRadius: 0,
           ),
         ],
       ),
-      child: CustomPaint(
-        painter: _ArcanaGlyphPainter(color: c.accentSplash),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.asset(
+          'assets/images/arcana_logo.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.high,
+        ),
       ),
     );
   }
-}
-
-class _ArcanaGlyphPainter extends CustomPainter {
-  const _ArcanaGlyphPainter({required this.color});
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width * 0.085
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final path = Path()
-      ..moveTo(size.width * 0.26, size.height * 0.74)
-      ..lineTo(size.width * 0.50, size.height * 0.24)
-      ..lineTo(size.width * 0.74, size.height * 0.74);
-    canvas.drawPath(path, stroke);
-
-    // Inner crossbar / lock prism
-    canvas.drawLine(
-      Offset(size.width * 0.36, size.height * 0.58),
-      Offset(size.width * 0.64, size.height * 0.58),
-      stroke,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _ArcanaGlyphPainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 /// Grid + radial lime atmosphere background matching Figma `01 · Arcana / Splash`.

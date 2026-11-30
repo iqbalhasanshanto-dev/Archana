@@ -58,7 +58,6 @@ class ArcanaSecurityPlugin(
 
     init {
         channel.setMethodCallHandler(this)
-        applyScreenProtection(true)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {

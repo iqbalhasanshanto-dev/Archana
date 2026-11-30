@@ -35,53 +35,59 @@ class ArcanaBottomNavBar extends StatelessWidget {
     final isLight = Theme.of(context).brightness == Brightness.light;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: ArcanaSpacing.pillNavWidth,
-            height: ArcanaSpacing.pillNavHeight,
-            padding: const EdgeInsets.all(7),
-            decoration: BoxDecoration(
-              color: c.navPillBg,
-              borderRadius: BorderRadius.circular(36),
-              border: Border.all(color: c.border),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isLight ? 0.08 : 0.4),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: ArcanaSpacing.pillNavWidth,
+              ),
+              child: Container(
+                height: ArcanaSpacing.pillNavHeight,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: c.navPillBg,
+                  borderRadius: BorderRadius.circular(36),
+                  border: Border.all(color: c.border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isLight ? 0.08 : 0.4),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            child: Row(
-              children: [
-                _NavPillItem(
-                  icon: Icons.home_outlined,
-                  activeIcon: Icons.home_rounded,
-                  label: 'Overview',
-                  selected: currentTab == ArcanaTab.overview,
-                  onTap: () => onSelectTab(ArcanaTab.overview),
+                child: Row(
+                  children: [
+                    _NavPillItem(
+                      icon: Icons.home_outlined,
+                      activeIcon: Icons.home_rounded,
+                      label: 'Overview',
+                      selected: currentTab == ArcanaTab.overview,
+                      onTap: () => onSelectTab(ArcanaTab.overview),
+                    ),
+                    _NavPillItem(
+                      icon: Icons.shield_outlined,
+                      activeIcon: Icons.shield_rounded,
+                      label: 'Vault',
+                      selected: currentTab == ArcanaTab.vault,
+                      onTap: () => onSelectTab(ArcanaTab.vault),
+                    ),
+                    _NavPillItem(
+                      icon: Icons.bolt_outlined,
+                      activeIcon: Icons.bolt_rounded,
+                      label: 'Generator',
+                      selected: currentTab == ArcanaTab.generator,
+                      onTap: () => onSelectTab(ArcanaTab.generator),
+                    ),
+                  ],
                 ),
-                _NavPillItem(
-                  icon: Icons.shield_outlined,
-                  activeIcon: Icons.shield_rounded,
-                  label: 'Vault',
-                  selected: currentTab == ArcanaTab.vault,
-                  onTap: () => onSelectTab(ArcanaTab.vault),
-                ),
-                _NavPillItem(
-                  icon: Icons.bolt_outlined,
-                  activeIcon: Icons.bolt_rounded,
-                  label: 'Generator',
-                  selected: currentTab == ArcanaTab.generator,
-                  onTap: () => onSelectTab(ArcanaTab.generator),
-                ),
-              ],
+              ),
             ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 12),
           Material(
             color: c.accent,
             shape: const CircleBorder(),
@@ -142,13 +148,22 @@ class _NavPillItem extends StatelessWidget {
                   color: selected ? c.onAccent : c.textSecondary,
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: ArcanaTextStyles.primaryFont,
-                    fontSize: 11,
-                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                    color: selected ? c.onAccent : c.textSecondary,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontFamily: ArcanaTextStyles.primaryFont,
+                        fontSize: 11,
+                        fontWeight:
+                            selected ? FontWeight.w500 : FontWeight.w400,
+                        color: selected ? c.onAccent : c.textSecondary,
+                      ),
+                    ),
                   ),
                 ),
               ],
