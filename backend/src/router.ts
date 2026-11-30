@@ -18,12 +18,15 @@ import {
   LoginRequestSchema,
   RefreshRequestSchema,
   RegisterRequestSchema,
+  SendOtpRequestSchema,
   SyncPushRequestSchema,
+  VerifyOtpRequestSchema,
 } from './schemas.js';
 import type {
   DeviceRow,
   EncryptedItemRow,
   Env,
+  OtpChallengeRow,
   UserRow,
   WireEncryptedItem,
 } from './types.js';
@@ -122,6 +125,129 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   if (method === 'GET' && path === '/v1/health') {
     return jsonResponse({ ok: true, service: 'arcana-sync' });
+  }
+
+  if (method === 'POST' && path === '/v1/auth/send-otp') {
+    const parsed = await parseJson(request, SendOtpRequestSchema);
+    if (!parsed.ok) return parsed.response;
+    const email = parsed.data.email.toLowerCase();
+
+    if (!env.RESEND_API_KEY || env.RESEND_API_KEY.trim().length === 0) {
+      return errorResponse(
+        'OTP_EMAIL_NOT_CONFIGURED',
+        'Email delivery is not configured on this server. Skip email verification for a local/personal vault.',
+        503,
+      );
+    }
+
+    const now = Date.now();
+    const existing = await env.DB.prepare(
+      'SELECT email, sent_at FROM otp_challenges WHERE email = ?',
+    )
+      .bind(email)
+      .first<Pick<OtpChallengeRow, 'email' | 'sent_at'>>();
+    if (existing && now - existing.sent_at < 25_000) {
+      const waitSec = Math.ceil((25_000 - (now - existing.sent_at)) / 1000);
+      return errorResponse(
+        'RATE_LIMITED',
+        `Please wait ${waitSec}s before requesting another code.`,
+        429,
+      );
+    }
+
+    const randomVal = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
+    const code = String(100_000 + (randomVal % 900_000));
+    const codeHash = await sha256Base64(`${email}:${code}`);
+    const expiresAt = now + 10 * 60 * 1000;
+
+    await env.DB.prepare(
+      `INSERT INTO otp_challenges (email, code_hash, expires_at, attempts, sent_at)
+       VALUES (?, ?, ?, 0, ?)
+       ON CONFLICT(email) DO UPDATE SET
+         code_hash = excluded.code_hash,
+         expires_at = excluded.expires_at,
+         attempts = 0,
+         sent_at = excluded.sent_at`,
+    )
+      .bind(email, codeHash, expiresAt, now)
+      .run();
+
+    const from = env.OTP_FROM_EMAIL?.trim() || 'Arcana <onboarding@resend.dev>';
+    try {
+      const resendRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [email],
+          subject: 'Your Arcana verification code',
+          text: `Your 6-digit Arcana verification code is ${code}. It expires in 10 minutes.`,
+        }),
+      });
+      if (!resendRes.ok) {
+        return errorResponse(
+          'EMAIL_DELIVERY_FAILED',
+          'Unable to send verification email right now.',
+          502,
+        );
+      }
+    } catch {
+      return errorResponse(
+        'EMAIL_DELIVERY_FAILED',
+        'Unable to reach email delivery provider.',
+        502,
+      );
+    }
+
+    return jsonResponse({
+      sent: true,
+      delivery: 'email',
+      expires_in_seconds: 600,
+    });
+  }
+
+  if (method === 'POST' && path === '/v1/auth/verify-otp') {
+    const parsed = await parseJson(request, VerifyOtpRequestSchema);
+    if (!parsed.ok) return parsed.response;
+    const email = parsed.data.email.toLowerCase();
+    const code = parsed.data.code.trim();
+    const now = Date.now();
+
+    const row = await env.DB.prepare(
+      'SELECT email, code_hash, expires_at, attempts, sent_at FROM otp_challenges WHERE email = ?',
+    )
+      .bind(email)
+      .first<OtpChallengeRow>();
+
+    if (!row) {
+      return errorResponse('OTP_NOT_FOUND', 'Request a verification code first.', 400);
+    }
+    if (now > row.expires_at) {
+      await env.DB.prepare('DELETE FROM otp_challenges WHERE email = ?').bind(email).run();
+      return errorResponse('OTP_EXPIRED', 'Verification code has expired. Request a new one.', 400);
+    }
+    if (row.attempts >= 5) {
+      await env.DB.prepare('DELETE FROM otp_challenges WHERE email = ?').bind(email).run();
+      return errorResponse('TOO_MANY_ATTEMPTS', 'Too many incorrect attempts. Request a new code.', 429);
+    }
+
+    const presentedHash = await sha256Base64(`${email}:${code}`);
+    const match = timingSafeEqual(
+      base64ToBytes(row.code_hash),
+      base64ToBytes(presentedHash),
+    );
+    if (!match) {
+      await env.DB.prepare('UPDATE otp_challenges SET attempts = attempts + 1 WHERE email = ?')
+        .bind(email)
+        .run();
+      return errorResponse('INVALID_OTP', 'Incorrect verification code.', 400);
+    }
+
+    await env.DB.prepare('DELETE FROM otp_challenges WHERE email = ?').bind(email).run();
+    return jsonResponse({ verified: true, email });
   }
 
   if (method === 'POST' && path === '/v1/auth/register') {

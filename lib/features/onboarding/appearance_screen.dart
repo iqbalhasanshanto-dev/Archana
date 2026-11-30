@@ -35,7 +35,7 @@ class AppearanceScreen extends StatelessWidget {
               maxWidth: ArcanaResponsive.mobileMaxContentWidth,
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              padding: const EdgeInsets.fromLTRB(24, 6, 24, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -49,7 +49,7 @@ class AppearanceScreen extends StatelessWidget {
                       const ArcanaLogoMark(size: 44),
                     ],
                   ),
-                  const SizedBox(height: 36),
+                  const SizedBox(height: 20),
                   Text(
                     'Your vault.\nYour vibe.',
                     style: ArcanaTextStyles.displayHero(c.textPrimary),

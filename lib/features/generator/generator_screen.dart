@@ -112,7 +112,7 @@ class _GeneratorScreenState extends State<GeneratorScreen> {
           maxWidth: ArcanaResponsive.mobileMaxContentWidth,
         ),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 18, 24, 120),
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 120),
           children: [
             if (widget.selectionMode)
               const ArcanaHeader(

@@ -1171,6 +1171,27 @@ final class VaultController extends ChangeNotifier {
   // Cloudflare Zero-Knowledge Sync (Phase 4)
   // ---------------------------------------------------------------------------
 
+  Future<SendOtpResult> sendVerificationOtp(
+    String email, {
+    String? baseUrl,
+  }) {
+    final targetUrl = (baseUrl ?? _securityPrefs.cloudBaseUrl).trim();
+    return _apiClient.sendOtp(baseUrl: targetUrl, email: email);
+  }
+
+  Future<bool> verifyEmailOtp(
+    String email,
+    String code, {
+    String? baseUrl,
+  }) {
+    final targetUrl = (baseUrl ?? _securityPrefs.cloudBaseUrl).trim();
+    return _apiClient.verifyOtp(
+      baseUrl: targetUrl,
+      email: email,
+      code: code,
+    );
+  }
+
   Future<void> setCloudBaseUrl(String baseUrl) async {
     final trimmed = baseUrl.trim();
     if (trimmed.isEmpty) return;

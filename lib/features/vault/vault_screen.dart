@@ -153,7 +153,7 @@ class _VaultScreenState extends State<VaultScreen> {
     final others = filteredItems.where((e) => !e.isFavorite).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 120),
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 120),
       children: [
         Row(
           children: [

@@ -338,4 +338,66 @@ describe('Arcana Zero-Knowledge Sync Worker', () => {
     expect(loginAfterRotate.json['key_version']).toBe(2);
     expect(loginAfterRotate.json['encrypted_vault_key']).toEqual(newEnv);
   });
+
+  it('handles email OTP send-otp/verify-otp with Resend or 503 fallback when unconfigured', async () => {
+    const { env, db } = createEnv();
+
+    // Without RESEND_API_KEY configured, returns 503 OTP_EMAIL_NOT_CONFIGURED cleanly
+    const unconfigured = await callWorker(env, 'POST', '/v1/auth/send-otp', {
+      email: 'adam@arcana.app',
+    });
+    expect(unconfigured.status).toBe(503);
+    expect((unconfigured.json['error'] as { code: string }).code).toBe(
+      'OTP_EMAIL_NOT_CONFIGURED',
+    );
+
+    // With RESEND_API_KEY configured, captures sent 6-digit OTP and verifies hashed challenge in D1
+    let sentCode = '';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { text?: string };
+      const m = payload.text?.match(/\b(\d{6})\b/);
+      sentCode = m?.[1] ?? '';
+      return new Response(JSON.stringify({ id: 'resend-email-1' }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const envWithResend = { ...env, RESEND_API_KEY: 're_test_key' };
+      const sent = await callWorker(envWithResend, 'POST', '/v1/auth/send-otp', {
+        email: 'adam@arcana.app',
+      });
+      expect(sent.status).toBe(200);
+      expect(sent.json['sent']).toBe(true);
+      expect(sentCode).toMatch(/^\d{6}$/);
+
+      // Challenge stored hashed (never plaintext 6 digits)
+      const challengeRow = db.sqlite
+        .prepare('SELECT code_hash FROM otp_challenges WHERE email = ?')
+        .get('adam@arcana.app') as { code_hash: string };
+      expect(challengeRow.code_hash).not.toContain(sentCode);
+
+      // Rate limit blocks immediate resend
+      const rateLimited = await callWorker(envWithResend, 'POST', '/v1/auth/send-otp', {
+        email: 'adam@arcana.app',
+      });
+      expect(rateLimited.status).toBe(429);
+
+      // Wrong code fails
+      const wrong = await callWorker(envWithResend, 'POST', '/v1/auth/verify-otp', {
+        email: 'adam@arcana.app',
+        code: sentCode === '000000' ? '111111' : '000000',
+      });
+      expect(wrong.status).toBe(400);
+
+      // Correct code succeeds and clears challenge
+      const verified = await callWorker(envWithResend, 'POST', '/v1/auth/verify-otp', {
+        email: 'adam@arcana.app',
+        code: sentCode,
+      });
+      expect(verified.status).toBe(200);
+      expect(verified.json['verified']).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

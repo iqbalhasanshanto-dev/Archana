@@ -82,6 +82,26 @@ final class ApiException implements Exception {
   String toString() => 'ApiException($statusCode $code): $message';
 }
 
+final class SendOtpResult {
+  const SendOtpResult({
+    required this.sent,
+    required this.delivery,
+    required this.expiresInSeconds,
+  });
+
+  factory SendOtpResult.fromJson(Map<String, dynamic> json) {
+    return SendOtpResult(
+      sent: json['sent'] as bool? ?? false,
+      delivery: (json['delivery'] as String?) ?? 'email',
+      expiresInSeconds: (json['expires_in_seconds'] as num?)?.toInt() ?? 600,
+    );
+  }
+
+  final bool sent;
+  final String delivery;
+  final int expiresInSeconds;
+}
+
 final class RemoteKdfParams {
   const RemoteKdfParams({
     required this.userId,
@@ -395,6 +415,34 @@ final class SyncApiClient {
       },
     );
     return RemoteAuthResult.fromJson(res);
+  }
+
+  Future<SendOtpResult> sendOtp({
+    required String baseUrl,
+    required String email,
+  }) async {
+    final res = await _postJson(
+      baseUrl: baseUrl,
+      path: '/v1/auth/send-otp',
+      body: <String, dynamic>{'email': email.trim().toLowerCase()},
+    );
+    return SendOtpResult.fromJson(res);
+  }
+
+  Future<bool> verifyOtp({
+    required String baseUrl,
+    required String email,
+    required String code,
+  }) async {
+    final res = await _postJson(
+      baseUrl: baseUrl,
+      path: '/v1/auth/verify-otp',
+      body: <String, dynamic>{
+        'code': code.trim(),
+        'email': email.trim().toLowerCase(),
+      },
+    );
+    return res['verified'] as bool? ?? false;
   }
 
   Future<RemoteKdfParams> fetchKdfParams({

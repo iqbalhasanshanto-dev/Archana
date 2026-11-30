@@ -28,7 +28,7 @@ class OnboardingScreen extends StatelessWidget {
               maxWidth: ArcanaResponsive.mobileMaxContentWidth,
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              padding: const EdgeInsets.fromLTRB(24, 6, 24, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -38,7 +38,7 @@ class OnboardingScreen extends StatelessWidget {
                       ArcanaLogoMark(size: 44),
                     ],
                   ),
-                  const SizedBox(height: 44),
+                  const SizedBox(height: 24),
                   Center(
                     child: Container(
                       width: 300,

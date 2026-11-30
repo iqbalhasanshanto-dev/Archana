@@ -87,7 +87,12 @@ export class MockD1Database {
       resolve(here, '../migrations/0001_init.sql'),
       'utf8',
     );
+    const otpMigrationSql = readFileSync(
+      resolve(here, '../migrations/0002_otp.sql'),
+      'utf8',
+    );
     this.sqlite.exec(migrationSql);
+    this.sqlite.exec(otpMigrationSql);
   }
 
   prepare(query: string): D1PreparedStatement {

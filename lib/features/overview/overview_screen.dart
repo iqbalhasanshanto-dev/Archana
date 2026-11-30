@@ -37,7 +37,7 @@ class OverviewScreen extends StatelessWidget {
     final recent = items.take(3).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 120),
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 120),
       children: [
         Row(
           children: [

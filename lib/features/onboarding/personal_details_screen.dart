@@ -109,7 +109,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen> {
               maxWidth: ArcanaResponsive.mobileMaxContentWidth,
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              padding: const EdgeInsets.fromLTRB(24, 6, 24, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -120,9 +120,9 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen> {
                       const ArcanaLogoMark(size: 44),
                     ],
                   ),
-                  const SizedBox(height: 20),
-                  const ArcanaSectionEyebrow('SET UP YOUR VAULT'),
                   const SizedBox(height: 12),
+                  const ArcanaSectionEyebrow('SET UP YOUR VAULT'),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
@@ -138,7 +138,7 @@ class _PersonalDetailsScreenState extends State<PersonalDetailsScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 16),
                   Text(
                     'Make it\nyours.',
                     style: ArcanaTextStyles.displayHero(c.textPrimary),
@@ -243,7 +243,7 @@ class _RecoveryKeyBackupView extends StatelessWidget {
               maxWidth: ArcanaResponsive.mobileMaxContentWidth,
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+              padding: const EdgeInsets.fromLTRB(24, 10, 24, 24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

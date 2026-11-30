@@ -1,2 +1,5 @@
 # Copy to .dev.vars for local `wrangler dev`
 JWT_SECRET=replace-with-at-least-32-bytes-of-random-hex-secret
+# Optional: configure Resend to enable email OTP verification codes
+# RESEND_API_KEY=re_your_api_key
+# OTP_FROM_EMAIL=Arcana <noreply@yourdomain.com>

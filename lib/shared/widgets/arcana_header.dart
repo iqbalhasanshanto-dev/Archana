@@ -24,7 +24,7 @@ class ArcanaHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.arcana;
     return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 16),
+      padding: const EdgeInsets.only(top: 4, bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

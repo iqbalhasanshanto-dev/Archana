@@ -52,6 +52,7 @@ class _ArcanaRouterState extends State<ArcanaRouter> {
                   onSignIn: () => widget.controller.setStage(VaultAuthStage.auth),
                 ),
               _OnboardingStep.verification => VerificationScreen(
+                  controller: widget.controller,
                   email: _pendingEmail,
                   onBack: () => setState(
                     () => _onboardingStep = _OnboardingStep.intro,

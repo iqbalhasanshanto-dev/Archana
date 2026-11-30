@@ -37,6 +37,15 @@ export const KdfParamsRequestSchema = z.object({
   email: z.string().trim().email().max(254),
 });
 
+export const SendOtpRequestSchema = z.object({
+  email: z.string().trim().email().max(254),
+});
+
+export const VerifyOtpRequestSchema = z.object({
+  email: z.string().trim().email().max(254),
+  code: z.string().trim().regex(/^\d{6}$/, 'OTP code must be 6 digits'),
+});
+
 export const LoginRequestSchema = z.object({
   email: z.string().trim().email().max(254),
   auth_verifier: base64String,

@@ -155,7 +155,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+                      padding: const EdgeInsets.fromLTRB(24, 6, 24, 0),
                       child: Row(
                         children: [
                           if (widget.onBack != null)
@@ -168,7 +168,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+                      padding: const EdgeInsets.fromLTRB(24, 14, 24, 16),
                       child: Text(
                         'Welcome\nback to\nyour vault.',
                         style: ArcanaTextStyles.displayHero(c.textPrimary),

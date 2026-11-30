@@ -38,13 +38,16 @@ void main() {
     await tester.tap(find.text('Get started  →'));
     await tester.pumpAndSettle();
 
-    // 04 · Verification
+    // 04 · Verification (interactive 6 boxes empty, local skip available)
+    expect(find.text('246817'), findsNothing);
     await tester.enterText(
       find.byType(TextField).first,
       'adam.james@email.com',
     );
     await tester.pump();
-    await tester.tap(find.text('Verify email  →'));
+    await tester.tap(
+      find.text('Skip email verification (local/personal vault)'),
+    );
     await tester.pumpAndSettle();
 
     // 05 · Personal details validation errors on empty/short password
